@@ -113,7 +113,7 @@ try {
     }
     const lastArrival = latencies.at(-1);
     const spread = lastArrival - latencies[0];
-    deliveries.push({ seq, lastArrival, spread });
+    deliveries.push({ seq, lastArrival, spread, late: latencies.filter(ms => ms > 1000).length });
     const p95 = latencies[Math.ceil(latencies.length * 0.95) - 1];
     console.log(`Ball ${seq}: first client ${latencies[0]} ms, p95 ${p95} ms, slowest ${lastArrival} ms, arrival spread ${spread} ms`);
   }
@@ -144,6 +144,8 @@ try {
   console.log(JSON.stringify({
     clockOffsetMs: Math.round(clock.offset), clockRoundTripMs: clock.roundTrip,
     clients: audience.length, liveBallsPerClient: last.seq - readyThrough,
+    lateDeliveries: deliveries.reduce((n, ball) => n + ball.late, 0),
+    onTimeBalls: deliveries.filter(ball => !ball.late).length,
     maxDeliveryMs: Math.max(...deliveries.map(ball => ball.lastArrival)),
     maxArrivalSpreadMs: Math.max(...deliveries.map(ball => ball.spread)),
     routes, maxByMode, maxByRoute, replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true,

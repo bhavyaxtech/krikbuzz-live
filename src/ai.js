@@ -1,4 +1,4 @@
-import { decodePayload, transaction } from './store.js';
+import { basicCommentary, decodePayload, readBall, transaction } from './store.js';
 
 const refusal = 'I cannot answer that from the recorded match data. Try asking about the score, top scorer, wickets, boundaries, run rate or the chase target.';
 const select = (values) => ({ type: 'string', enum: values });
@@ -87,9 +87,9 @@ export async function askMatch(db, id, question, generate) {
     }
   }
   if (intent === 'unknown') return refusal;
-  const recent = db.prepare('SELECT payload FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id);
+  const recent = db.prepare('SELECT payload, ai_line FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id);
   if (!recent) return 'No deliveries have been recorded yet.';
-  const ball = decodePayload(recent.payload);
+  const ball = readBall(recent);
   const score = ball.score;
   const first = score.game * 2 - 1;
   if (intent === 'topScorer') {
@@ -139,6 +139,9 @@ export async function moderate(text, generate) {
 
 function alternatives(ball) {
   const { batter, bowler, batRuns, kind } = ball;
+  if (kind === 'no-ball' && ball.score.complete) {
+    return [basicCommentary(ball), `${ball.score.battingTeam} win on a no-ball from ${bowler}${batRuns ? ' with four off the bat' : ''}!`];
+  }
   if (kind === 'wicket') return [`A wicket for ${bowler}. ${batter} has to go!`, `${bowler} makes the breakthrough, dismissing ${batter}.`];
   if (kind === 'wide') return [`${bowler} sends down a wide.`, `An extra to the batting side as ${bowler} goes wide.`];
   if (kind === 'no-ball') return [`No-ball from ${bowler}${batRuns ? ', plus four off the bat' : ''}.`, `${bowler} concedes a no-ball. Free hit next.`];

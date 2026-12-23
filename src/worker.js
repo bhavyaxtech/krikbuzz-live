@@ -4,6 +4,7 @@ import { createMatchServer } from './match-service.js';
 import { makeGemini, makeWorkersAI } from './ai.js';
 import { initializeStore, matchState, readBall } from './store.js';
 import { parseCursor } from './cursor.js';
+import { makeFanout } from './fanout.js';
 export { SingaporeRelay } from './singapore-relay.js';
 
 const id = 'demo';
@@ -12,10 +13,11 @@ const interval = 2450;
 const replayBatch = 64;
 const replayCacheSize = 256;
 
-function edgeDatabase(storage) {
+function edgeDatabase(storage, compact) {
   const sql = storage.sql;
   return initializeStore({
     edge: true,
+    compact,
     exec: (statement) => sql.exec(statement).toArray(),
     transactionSync: (work) => storage.transactionSync(work),
     prepare(statement) {
@@ -35,12 +37,13 @@ function edgeDatabase(storage) {
 export class MatchRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.db = edgeDatabase(ctx.storage);
+    this.db = edgeDatabase(ctx.storage, env.COMPACT_HISTORY === 'true');
     this.nextCleanup = Date.now() + 60_000;
     this.nextCommentary = 0;
     this.alarmScheduled = false;
     this.alarmCheck = null;
     this.readySockets = new Set(ctx.getWebSockets(id).filter(socket => socket.deserializeAttachment()?.ready));
+    this.fanout = makeFanout(this.readySockets, promise => ctx.waitUntil(promise));
     this.replayFrames = new Map();
     this.standardSockets = new Set();
     this.defaultSocketMode = env.LIVE_SOCKET_MODE === 'standard' ? 'standard' : 'hibernation';
@@ -82,18 +85,7 @@ export class MatchRoom extends DurableObject {
     } else if (event.type === 'commentary') {
       this.replayFrames.delete(event.seq);
     }
-    for (const socket of this.readySockets) {
-      if (socket.readyState !== 1) {
-        this.readySockets.delete(socket);
-        continue;
-      }
-      try {
-        if (socket.bufferedAmount > 1024 * 1024) socket.close(1013, 'Reconnect to replay');
-        else socket.send(message);
-      } catch {
-        this.readySockets.delete(socket);
-      }
-    }
+    this.fanout(message, event.type === 'ball');
   }
 
   async replay(socket, since, mode) {

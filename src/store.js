@@ -122,7 +122,9 @@ export function advance(db, id, choose = outcome, commentate = () => null) {
     const nextState = JSON.stringify(delivery.state);
     if (db.edge) {
       db.prepare('INSERT INTO balls (match_id, seq, innings, over, batter, bat_runs, payload, ai_line, next_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, deflateRawSync(payload), aiLine, deflateRawSync(nextState));
+        .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns,
+          db.compact ? pack(ball) : deflateRawSync(payload), aiLine ? '' : null,
+          db.compact ? pack(delivery.state) : deflateRawSync(nextState));
     } else {
       db.prepare('INSERT INTO balls (match_id, seq, innings, over, batter, bat_runs, payload, ai_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, payload, aiLine);
@@ -133,6 +135,9 @@ export function advance(db, id, choose = outcome, commentate = () => null) {
 }
 
 export function basicCommentary(ball) {
+  if (ball.kind === 'no-ball' && ball.score?.complete) {
+    return `No-ball from ${ball.bowler}${ball.batRuns ? ', plus four off the bat' : ''}. ${ball.score.battingTeam} complete the chase!`;
+  }
   if (ball.wicket) return `${ball.bowler} dismisses ${ball.batter}.`;
   if (ball.kind === 'wide') return `Wide from ${ball.bowler}.`;
   if (ball.kind === 'no-ball') return ball.batRuns ? `No-ball from ${ball.bowler}, with ${ball.batRuns} off the bat.` : `No-ball from ${ball.bowler}. Free hit coming up.`;
@@ -142,12 +147,34 @@ export function basicCommentary(ball) {
   return `${ball.batter} adds ${ball.batRuns} ${ball.batRuns === 1 ? 'run' : 'runs'}.`;
 }
 
+// Append only. Existing stored rows refer to these positions. The wrapper
+// keeps old JSON and raw-deflate records readable without rewriting history.
+const fields = ('kind batRuns extras legal wicket runs innings game over delivery ball batter bowler score type matchId seq timestamp ' +
+  'prediction inningsStart gameStart commentary ai overResult bucket battingTeam target wickets complete overs runRate ' +
+  'overRuns deliveriesInOver striker nonStriker nextBatter freeHit previousInningsEnd commentarySource').split(' ');
+const codes = new Map(fields.map((key, index) => [key, index.toString(36)]));
+function pack(data) {
+  const json = JSON.stringify([1, data], (_, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.entries(value).map(([k, v]) => [codes.get(k) ?? ':' + k, v]));
+  });
+  return deflateRawSync(json);
+}
+
 export function decodePayload(value) {
-  return JSON.parse(typeof value === 'string' ? value : inflateRawSync(Buffer.from(value)).toString('utf8'));
+  const json = typeof value === 'string' ? value : inflateRawSync(Buffer.from(value)).toString('utf8');
+  if (!json.startsWith('[1,')) return JSON.parse(json);
+  return JSON.parse(json, (_, item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.entries(item).map(([k, v]) => [k.startsWith(':') ? k.slice(1) : fields[parseInt(k, 36)], v]));
+  })[1];
 }
 
 export function readBall(row) {
   const ball = decodePayload(row.payload);
+  if (ball.kind === 'no-ball' && ball.score?.complete && /free hit/i.test(row.ai_line || ball.commentary)) {
+    return { ...ball, commentary: basicCommentary(ball), commentarySource: 'rules', ai: false };
+  }
   return row.ai_line ? { ...ball, commentary: row.ai_line, ai: true } : ball;
 }
 
