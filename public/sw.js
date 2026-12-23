@@ -1,4 +1,4 @@
-const cacheName = 'krikbuzz-v1';
+const cacheName = 'krikbuzz-v2';
 const snapshotPath = '/api/matches/demo/snapshot';
 const shell = ['/', '/style.css', '/app.js', '/stadium.webp', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
@@ -23,7 +23,9 @@ self.addEventListener('fetch', event => {
         if (response.ok) await cache.put(snapshotPath, response.clone());
         return response;
       } catch {
-        return await cache.match(snapshotPath) || Response.error();
+        const saved = await cache.match(snapshotPath);
+        if (!saved) return Response.error();
+        return new Response(saved.body, { headers: { 'Content-Type': 'application/json', 'X-Offline-Score': '1' } });
       }
     })());
   } else if (event.request.mode === 'navigate' || shell.includes(url.pathname)) {

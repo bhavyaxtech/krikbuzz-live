@@ -13,6 +13,33 @@ let reconnectTimer;
 let authMode = 'login';
 let submittingPrediction = false;
 let networkStarted = false;
+let generation = 0;
+let cachedOffline = false;
+let silenceTimer;
+let lastMessageAt = 0;
+function disconnect() {
+  generation++;
+  clearTimeout(silenceTimer);
+  clearTimeout(reconnectTimer);
+  const stale = state.socket;
+  state.socket = null;
+  networkStarted = false;
+  stale?.close();
+}
+function checkSilence() {
+  if (!networkStarted) return;
+  const remaining = 8000 - (Date.now() - lastMessageAt);
+  clearTimeout(silenceTimer);
+  if (remaining > 0) silenceTimer = setTimeout(checkSilence, remaining);
+  else {
+    disconnect();
+    retry();
+  }
+}
+function touchConnection() {
+  lastMessageAt = Date.now();
+  checkSilence();
+}
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -43,6 +70,7 @@ async function api(path, options = {}) {
   }
   const data = response.status === 204 ? {} : await response.json();
   if (!response.ok) throw Object.assign(new Error(data.error || 'The request failed.'), { status: response.status });
+  if (response.headers.get('X-Offline-Score')) data.cachedOffline = true;
   return data;
 }
 
@@ -275,6 +303,7 @@ function applyEvent(event, socket) {
     scheduleRender();
   } else if (event.type === 'ready') {
     state.retries = 0;
+    cachedOffline = false;
     setConnection('Live', 'live');
     notice('#match-error', '');
     $('#match-error').hidden = true;
@@ -305,43 +334,58 @@ function retry() {
   clearTimeout(reconnectTimer);
   const delay = Math.min(12_000, 600 * 2 ** Math.min(state.retries, 5));
   state.retries += 1;
-  setConnection(navigator.onLine ? 'Reconnecting' : 'Offline', 'waiting');
+  setConnection(navigator.onLine && !cachedOffline ? 'Reconnecting' : 'Offline', 'waiting');
   reconnectTimer = setTimeout(connect, delay);
 }
 
-async function snapshot() {
-  const { match, balls, previousScore, summary } = await api(`${endpoint}/snapshot`);
+async function snapshot(attempt) {
+  const { match, balls, previousScore, summary, cachedOffline: offline } = await api(`${endpoint}/snapshot`);
+  if (attempt !== generation) return;
+  cachedOffline = Boolean(offline);
+  if (cachedOffline) setConnection('Offline', 'waiting');
   Object.assign(state, { match, balls, previousScore, summary, seq: match.seq });
   scheduleRender();
 }
 
 async function connect() {
   if (networkStarted) return;
+  clearTimeout(reconnectTimer);
+  const attempt = ++generation;
   networkStarted = true;
+  touchConnection();
   try {
-    if (!state.match) await snapshot();
+    if (!state.match) await snapshot(attempt);
+    if (attempt !== generation) return;
+    if (!navigator.onLine) {
+      disconnect();
+      setConnection('Offline', 'waiting');
+      return;
+    }
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const socket = new WebSocket(`${protocol}//${location.host}/ws?matchId=demo&since=${state.seq}`);
     state.socket = socket;
     socket.addEventListener('message', event => {
       if (socket !== state.socket) return;
+      touchConnection();
       try { applyEvent(JSON.parse(event.data), socket); } catch { socket.close(); }
     });
     socket.addEventListener('close', async () => {
       if (socket !== state.socket) return;
+      clearTimeout(silenceTimer);
       state.socket = null;
       networkStarted = false;
+      retry();
       if (state.retries >= 3 && navigator.onLine) {
         try {
           const { matches } = await api('/api/matches');
-          if (matches[0]?.seq < state.seq) state.match = null;
+          if (attempt === generation && matches[0]?.seq < state.seq) state.match = null;
         } catch { /* retry the original cursor */ }
       }
-      retry();
     });
     socket.addEventListener('error', () => socket.close());
   } catch (error) {
-    networkStarted = false;
+    if (attempt !== generation) return;
+    disconnect();
     $('#match-error').hidden = false;
     notice('#match-error', error.message, true);
     retry();
@@ -480,7 +524,18 @@ $('#more-balls').addEventListener('click', () => {
   state.shown += 8;
   renderFeed();
 });
-window.addEventListener('online', () => { clearTimeout(reconnectTimer); connect(); });
+window.addEventListener('offline', () => {
+  disconnect();
+  setConnection('Offline', 'waiting');
+});
+window.addEventListener('online', () => {
+  disconnect();
+  setConnection('Reconnecting', 'waiting');
+  connect();
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) checkSilence();
+});
 $('#chat-form').hidden = true;
 if (state.token) {
   api('/api/auth/me').then(({ user }) => setUser(user)).catch(error => {
