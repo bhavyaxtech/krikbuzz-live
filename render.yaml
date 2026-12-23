@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: krikbuzz-live
+    runtime: docker
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: krikbuzz-data
+      mountPath: /data
+      sizeGB: 1
+    envVars:
+      - key: TRUST_PROXY
+        value: "1"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false

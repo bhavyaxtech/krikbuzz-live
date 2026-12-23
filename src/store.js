@@ -1,0 +1,164 @@
+import { mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { bucketOf, newInnings, outcome, playDelivery, pointsFor, scorecard, teams, upcoming } from './cricket.js';
+
+export function openStore(path) {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA foreign_keys = ON;
+    CREATE TABLE IF NOT EXISTS users (
+      id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
+      password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('fan', 'admin'))
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+      digest TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS matches (
+      id TEXT PRIMARY KEY, seq INTEGER NOT NULL, state TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS balls (
+      match_id TEXT NOT NULL REFERENCES matches(id), seq INTEGER NOT NULL,
+      innings INTEGER NOT NULL, over INTEGER NOT NULL, batter TEXT NOT NULL,
+      bat_runs INTEGER NOT NULL, payload TEXT NOT NULL, ai_line TEXT,
+      PRIMARY KEY(match_id, seq)
+    );
+    CREATE INDEX IF NOT EXISTS balls_innings ON balls(match_id, innings, seq);
+    CREATE INDEX IF NOT EXISTS commentary_pending ON balls(match_id, seq) WHERE ai_line IS NULL;
+    CREATE TABLE IF NOT EXISTS predictions (
+      match_id TEXT NOT NULL REFERENCES matches(id), user_id INTEGER NOT NULL REFERENCES users(id),
+      innings INTEGER NOT NULL, over INTEGER NOT NULL, bucket TEXT NOT NULL,
+      points INTEGER, void INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL,
+      PRIMARY KEY(match_id, user_id, innings, over)
+    );
+    CREATE INDEX IF NOT EXISTS predictions_over ON predictions(match_id, innings, over);
+    CREATE TABLE IF NOT EXISTS chat (
+      id INTEGER PRIMARY KEY, match_id TEXT NOT NULL REFERENCES matches(id),
+      user_id INTEGER NOT NULL REFERENCES users(id), text TEXT NOT NULL, created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS chat_match ON chat(match_id, id);
+    CREATE TABLE IF NOT EXISTS chat_attempts (
+      user_id INTEGER NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS chat_attempts_time ON chat_attempts(created_at);
+    CREATE INDEX IF NOT EXISTS chat_attempts_user ON chat_attempts(user_id, created_at);
+    CREATE TABLE IF NOT EXISTS innings_summaries (
+      match_id TEXT NOT NULL REFERENCES matches(id), innings INTEGER NOT NULL, highlights TEXT NOT NULL,
+      PRIMARY KEY(match_id, innings)
+    );
+  `);
+  db.prepare('INSERT OR IGNORE INTO matches VALUES (?, 0, ?)').run('demo', JSON.stringify(newInnings()));
+  return db;
+}
+
+export function transaction(db, work) {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const result = work();
+    db.exec('COMMIT');
+    return result;
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+export function matchState(db, id) {
+  const row = db.prepare('SELECT seq, state FROM matches WHERE id = ?').get(id);
+  return row && { seq: row.seq, state: JSON.parse(row.state) };
+}
+
+export function describeMatch(id, { seq, state }) {
+  return {
+    id, seq, status: 'live', title: 'Mumbai Mariners vs Bengaluru Bolts',
+    venue: 'Wankhede Stadium, Mumbai', teams: teams.map(({ code, name }) => ({ code, name })),
+    oversPerInnings: 5, score: scorecard(state), prediction: upcoming(state),
+  };
+}
+
+export function advance(db, id, choose = outcome) {
+  return transaction(db, () => {
+    const current = matchState(db, id);
+    let state = current.state;
+    if (state.complete) {
+      state = newInnings(state.innings + 1, state.innings % 2 ? state.runs + 1 : null);
+    }
+    const delivery = playDelivery(state, choose(state));
+    const { settled } = delivery;
+    const seq = current.seq + 1;
+    const ball = {
+      ...delivery.ball, type: 'ball', matchId: id, seq, timestamp: Date.now(),
+      prediction: upcoming(delivery.state), commentary: basicCommentary(delivery.ball),
+    };
+    db.prepare('INSERT INTO balls VALUES (?, ?, ?, ?, ?, ?, ?, NULL)')
+      .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, JSON.stringify(ball));
+    db.prepare('UPDATE matches SET seq = ?, state = ? WHERE id = ?')
+      .run(seq, JSON.stringify(delivery.state), id);
+    if (settled) {
+      const answer = bucketOf(settled.runs);
+      const update = db.prepare('UPDATE predictions SET points = ? WHERE match_id = ? AND innings = ? AND over = ? AND bucket = ?');
+      for (const bucket of ['0-5', '6-10', '11+']) {
+        update.run(pointsFor(bucket, answer), id, settled.innings, settled.over, bucket);
+      }
+      ball.overResult = { ...settled, bucket: answer };
+      if (ball.score.complete) {
+        db.prepare('UPDATE predictions SET void = 1 WHERE match_id = ? AND innings = ? AND over > ?')
+          .run(id, ball.innings, ball.over);
+      }
+      db.prepare('UPDATE balls SET payload = ? WHERE match_id = ? AND seq = ?').run(JSON.stringify(ball), id, seq);
+    }
+    return ball;
+  });
+}
+
+export function basicCommentary(ball) {
+  if (ball.wicket) return `${ball.bowler} dismisses ${ball.batter}.`;
+  if (ball.kind === 'wide') return `Wide from ${ball.bowler}.`;
+  if (ball.kind === 'no-ball') return ball.batRuns ? `No-ball from ${ball.bowler}, with ${ball.batRuns} off the bat.` : `No-ball from ${ball.bowler}. Free hit coming up.`;
+  if (ball.batRuns === 4) return `${ball.batter} finds the boundary for four.`;
+  if (ball.batRuns === 6) return `${ball.batter} hits six.`;
+  if (ball.batRuns === 0) return `Dot ball to ${ball.batter}.`;
+  return `${ball.batter} adds ${ball.batRuns} ${ball.batRuns === 1 ? 'run' : 'runs'}.`;
+}
+
+export function readBall(row) {
+  const ball = JSON.parse(row.payload);
+  return row.ai_line ? { ...ball, commentary: row.ai_line, ai: true } : ball;
+}
+
+export function leaderboard(db, id) {
+  return db.prepare(`
+    SELECT u.id AS userId, u.name, SUM(p.points) AS points, COUNT(*) AS predictions,
+           SUM(CASE WHEN p.points = 10 THEN 1 ELSE 0 END) AS correct
+    FROM predictions p JOIN users u ON u.id = p.user_id
+    WHERE p.match_id = ? AND p.points IS NOT NULL
+    GROUP BY u.id ORDER BY points DESC, correct DESC, MIN(p.created_at), u.id LIMIT 100
+  `).all(id).map((entry, index) => ({ rank: index + 1, ...entry }));
+}
+
+export function reserveChatAttempt(db, userId, now = Date.now()) {
+  return transaction(db, () => {
+    const cutoff = now - 10_000;
+    db.prepare('DELETE FROM chat_attempts WHERE created_at <= ?').run(cutoff);
+    const { count } = db.prepare('SELECT COUNT(*) AS count FROM chat_attempts WHERE user_id = ?').get(userId);
+    if (count >= 5) return false;
+    db.prepare('INSERT INTO chat_attempts VALUES (?, ?)').run(userId, now);
+    return true;
+  });
+}
+
+export function savePrediction(db, id, userId, pick) {
+  return transaction(db, () => {
+    const { state } = matchState(db, id);
+    const next = upcoming(state);
+    if (pick.innings !== next.innings || pick.over !== next.over) return 'locked';
+    const result = db.prepare(`
+      INSERT INTO predictions (match_id, user_id, innings, over, bucket, created_at)
+      VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING
+    `).run(id, userId, pick.innings, pick.over, pick.bucket, Date.now());
+    return result.changes ? 'saved' : 'duplicate';
+  });
+}
