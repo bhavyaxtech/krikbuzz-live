@@ -41,7 +41,7 @@ flowchart LR
 
 The simulator starts from the last committed state. Each write advances the sequence, inserts the ball, updates the score, and settles eligible predictions in one transaction. Wides and no-balls add runs and count as the start of an over without incrementing its legal-ball count. The simulator alternates five-over innings and rolls into a new game after the chase. The sequence and global innings ID keep increasing across games and process restarts.
 
-The browser loads a score snapshot with a cursor, then opens the WebSocket with that cursor. The server pages through deliveries with `seq > cursor` in ascending order and yields between pages. The queries continue through any deliveries committed while replay is running. The Cloudflare room caches a bounded window of encoded replay frames and tracks live-ready sockets separately, so concurrent reconnects reuse encoding work and live fan-out skips replaying sockets. When the next query returns no rows, room admission and the `ready` message happen in the same synchronous event-loop turn. Live messages then follow on the same ordered socket. The client ignores duplicates, reconnects if it observes a gap, and refreshes chat and leaderboard after `ready`. HTTP replay takes a fixed high-water mark and streams the matching rows in bounded pages.
+The browser loads a score snapshot with a cursor, then opens the WebSocket with that cursor. The server pages through deliveries with `seq > cursor` in ascending order and yields between pages. The queries continue through any deliveries committed while replay is running. The Cloudflare room shares sealed replay blocks and tracks live-ready sockets separately, so live fan-out skips replaying sockets. Once the cursor equals the latest sequence, room admission and the `ready` message happen in the same synchronous event-loop turn. Live messages then follow on the same ordered socket. The client ignores duplicates, reconnects if it observes a gap, and refreshes chat and leaderboard after `ready`. HTTP replay takes a fixed high-water mark and streams the matching rows in bounded pages.
 
 ## Predictions
 
@@ -78,6 +78,63 @@ The public endpoint defaults to Cloudflare's hibernatable WebSockets to conserve
 On the release build, the default public link delivered six balls to all 50 clients in at most 111 ms from a GitHub-hosted runner. A separate six-ball run from the local network reached all 50 clients within 1 second on four balls and peaked at 2,800 ms. Both runs delivered every ball exactly once in order and replayed missed balls in sequence. Neither run recorded clock offset or the state of the local link.
 
 The GitHub Actions run records the six-ball measurement above. The updated smoke test estimates clock offset and reports both first and last arrivals so future runs can distinguish overall delay from differences between clients. [GitHub Actions run](https://github.com/bhavyaxtech/krikbuzz-live/actions/runs/51327237668)
+
+### Deployment checks on 23 December 2026
+
+Public link [Krikbuzz Live](https://krikbuzz-live.krikbuzz-live.workers.dev/) at source `52c4129`, Worker version `08b09672-dffd-483d-9d4d-21f8df94ccb6`. Previous version `041a618c-8ead-417a-9ecf-ee90c5c39a86` supports the compact decoder. No rollback was needed.
+
+| Check | Observed result |
+| --- | --- |
+| Unit and contract suite | 21/21 passed locally and [on GitHub](https://github.com/bhavyaxtech/krikbuzz-live/actions/runs/51373513039). Worker dry run passed. |
+| Health and cadence | HTTP 200. Sequence moved from 6670 to 6672. Longest gap in the signed-in sample was 2,452 ms over 11 balls. |
+| Default public route, local network | **Failed the one-second target.** 50 clients received 20 balls each in order. 970/1,000 arrivals within 1 second. 14/20 balls on time for everyone. Three missed balls replayed. IPv6 AMS (35), IPv4 SIN (15). |
+| [GitHub public check](https://github.com/bhavyaxtech/krikbuzz-live/actions/runs/51374231308) | 50 clients, 6 balls, 300/300 within 1 second. Two replayed. IPv4 CMH (38), ORD (12). This shorter sample does not override the local failure. |
+| Auth, chat and predictions | Guest and fan denied simulation, admin created ball 6712. Five chat messages delivered, sixth returned 429. Abuse filter returned 422 without changing history. Over 3 locked at 6713 and yielded 5 runs, for awards of 10 and 3. |
+| Questions | Game 112, MUM 39/2 at 4.4 overs. Two legal balls left. Reddy and Nair tied at one wicket. Mehta led with two boundaries. Over 2 yielded 13. Bengaluru had not batted. Previous-over rate and a different international game were refused. Two extra conversational prompts asking for the batting leader and current score were also refused despite supported direct forms. |
+| Replay | Since 0 yielded sequences 1–6734. Since 255, 256, 257 returned 6481 rows each starting at 256, 257, 258 respectively as the match advanced. All overlapping records matched. Ball 3490 now reports a completed chase. |
+| Offline test | Chromium at 375 px left Live in 12 ms after an offline event. After 15 seconds it received 6750–6756 in order. Offline reload showed 40/0 at 6757, then recovered to 6760. Focus and layout checks passed at 375 and 1366 px. |
+| Storage projection | 10,000 simulated balls in local SQLite used 3,915,776 bytes before blocks and 4,407,296 bytes including blocks. At 2.45 seconds per ball, 39 days projects to 606 MB excluding other tables, existing data and live database overhead. No guarantee of uptime or capacity. |
+
+The performance script measures server creation to client receipt using estimated clock offsets. Clock offset and minimum round trip were +100 and 303 ms locally, −108 and 139 ms on GitHub. Negative first arrivals reflect estimation uncertainty. The slowest local ball had 1,843 ms between first and last clients, independent of the clock offset.
+
+| Network | Sequence | First (ms) | p95 (ms) | Last (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Local | 6683 | 539 | 1152 | 2382 |
+| Local | 6684 | 175 | 297 | 298 |
+| Local | 6685 | 150 | 328 | 329 |
+| Local | 6686 | 226 | 718 | 719 |
+| Local | 6687 | 162 | 257 | 288 |
+| Local | 6688 | 166 | 253 | 266 |
+| Local | 6689 | 174 | 287 | 287 |
+| Local | 6690 | 180 | 282 | 282 |
+| Local | 6691 | 187 | 250 | 1010 |
+| Local | 6692 | 501 | 1598 | 1678 |
+| Local | 6693 | 130 | 262 | 406 |
+| Local | 6694 | 208 | 939 | 1059 |
+| Local | 6695 | 216 | 1033 | 1033 |
+| Local | 6696 | 134 | 277 | 277 |
+| Local | 6697 | 159 | 820 | 945 |
+| Local | 6698 | 235 | 375 | 1054 |
+| Local | 6699 | 141 | 257 | 271 |
+| Local | 6700 | 149 | 254 | 264 |
+| Local | 6701 | 154 | 250 | 260 |
+| Local | 6702 | 262 | 884 | 955 |
+| GitHub | 6733 | -26 | 70 | 78 |
+| GitHub | 6734 | -30 | 68 | 75 |
+| GitHub | 6735 | 65 | 154 | 160 |
+| GitHub | 6736 | -18 | 77 | 84 |
+| GitHub | 6737 | -19 | 78 | 87 |
+| GitHub | 6738 | 20 | 113 | 122 |
+
+Five observed AI-template lines from the public history follow.
+
+- Vivek Pai concedes one run to Rohan Kulkarni.
+- one for Arjun Mehta off Vivek Pai.
+- Rohan Kulkarni gets one.
+- Siddharth Rao takes a single.
+- Manav Kale concedes one run to Pranav Bhat.
+
+Validation tests rejected examples such as “{batter} takes two.” for a single and “{batter} is out LBW.” for an unspecified wicket. Production does not retain rejected model output. One sample showed 25 template-backed deliveries. Some other outcomes still use a previously selected line or a factual fallback while the library fills.
 
 ## What changes at 100,000 fans
 
