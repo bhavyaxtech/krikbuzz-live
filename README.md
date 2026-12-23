@@ -67,6 +67,7 @@ Write requests use JSON. Protected routes require `Authorization: Bearer <token>
 | `POST /api/matches/:id/predictions` | `{ innings, over, bucket }`, where `bucket` is `0-5`, `6-10`, or `11+`. A locked or duplicate pick returns 409. |
 | `GET /api/matches/:id/leaderboard` | `{ leaderboard }`, sorted by points |
 | `POST /api/matches/:id/chat` | `{ text }` → `{ message }`. Blocked content returns 422 and excess attempts return 429. |
+| `POST /api/matches/:id/chat/preview` | Admin only. Checks `{ text }` using the same moderation and rate limit as chat. Returns decision and source (200 or 422) without storing or broadcasting the message. |
 | `POST /api/matches/:id/ask` | `{ question }` → `{ answer }` |
 | `POST /api/matches/:id/simulate` | Creates one delivery with an admin token |
 

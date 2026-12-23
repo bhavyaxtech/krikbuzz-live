@@ -285,3 +285,27 @@ test('admin rotation revokes only old admin sessions and unchanged settings pres
     await app.close();
   }
 });
+
+test('admin preview shares moderation, distinguishes model from keywords and never publishes', async t => {
+  const calls = [];
+  const generate = async (_, { message }) => {
+    calls.push(message);
+    if (message === 'malformed') return { allowed: 'false' };
+    return { allowed: message === 'The bowling has been poor.' };
+  };
+  const app = await boot(t,{ admin, generate });
+  const fan = (await app.signup('Fan')).data;
+  const token = (await app.request('/api/auth/login', admin)).data.token;
+  const path = root + '/chat/preview';
+  const post = text => app.request(path, { text }, token);
+  const abuse = 'You are worthless and nobody wants you here.';
+  assert.equal((await app.request(path, {text:abuse})).status,401);
+  assert.equal((await app.request(path, {text:abuse},fan.token)).status,403);
+  assert.deepEqual(await post('you idiot'), { status:422, data:{allowed:false,source:'keyword'} });
+  assert.deepEqual(await post(abuse), { status:422, data:{allowed:false,source:'model'} });
+  assert.deepEqual(await post('The bowling has been poor.'), { status:200, data:{allowed:true,source:'model'} });
+  assert.equal((await post('malformed')).status,503);
+  assert.equal((await app.request(root+'/chat',{text:abuse},fan.token)).status,422);
+  assert.deepEqual(calls,[abuse,'The bowling has been poor.','malformed',abuse]);
+  assert.deepEqual((await app.request(root+'/chat')).data.messages,[]);
+});

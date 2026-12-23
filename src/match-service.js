@@ -3,7 +3,7 @@ import { replayPage } from './replay.js';
 import { createServer } from 'node:http';
 import express from 'express';
 import helmet from 'helmet';
-import { askMatch, enrichCommentary, moderate, savedCommentary, summarizeInnings } from './ai.js';
+import { askMatch, enrichCommentary, moderationDecision, savedCommentary, summarizeInnings } from './ai.js';
 import { authenticate, checkPassword, cleanEmail, hashPassword, revoke, seedUser, startSession, validEmail, validPassword } from './auth.js';
 import { buckets, oversPerInnings } from './cricket.js';
 import { parseCursor } from './cursor.js';
@@ -191,7 +191,7 @@ export async function createMatchServer({
     `).all(req.params.id).reverse();
     res.json({ messages });
   });
-  app.post(`${route}/chat`, requireUser, async (req, res) => {
+  async function checkChat(req, res, next) {
     const text = clean(req.body?.text, 280);
     if (!text) return reply(res, 400, 'Enter a message of 1–280 characters.');
     if (!reserveChatAttempt(db, req.user.id)) {
@@ -199,10 +199,23 @@ export async function createMatchServer({
       return reply(res, 429, 'You can send 5 messages every 10 seconds.');
     }
     try {
-      if (!await moderate(text, generate)) return reply(res, 422, 'That message was blocked by chat moderation.');
+      res.locals.decision = await moderationDecision(text, generate);
     } catch {
       return reply(res, 503, 'Moderation is temporarily unavailable. Please retry.');
     }
+    res.locals.text = text;
+    next();
+  }
+  app.post(`${route}/chat/preview`, requireUser, (req, res, next) => {
+    if (req.user.role !== 'admin') return reply(res, 403, 'Admin access required.');
+    next();
+  }, checkChat, (_, res) => {
+    const decision = res.locals.decision;
+    res.status(decision.allowed ? 200 : 422).json(decision);
+  });
+  app.post(`${route}/chat`, requireUser, checkChat, (req, res) => {
+    if (!res.locals.decision.allowed) return reply(res, 422, 'That message was blocked by chat moderation.');
+    const { text } = res.locals;
     const id = req.params.id;
     const timestamp = Date.now();
     const row = db.prepare('INSERT INTO chat (match_id, user_id, text, created_at) VALUES (?, ?, ?, ?) RETURNING id')
