@@ -19,5 +19,5 @@
     { "tag": "v1", "new_sqlite_classes": ["MatchRoom"] },
     { "tag": "v2", "new_sqlite_classes": ["SingaporeRelay"] }
   ],
-  "vars": { "GEMINI_MODEL": "gemini-3.5-flash-lite", "SINGAPORE_RELAY": "false" }
+  "vars": { "GEMINI_MODEL": "gemini-3.5-flash-lite", "SINGAPORE_RELAY": "false", "LIVE_SOCKET_MODE": "hibernation" }
 }

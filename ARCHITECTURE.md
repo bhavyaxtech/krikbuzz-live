@@ -58,6 +58,12 @@ The optional Singapore relay is disabled on the live deployment. The public load
 
 The relay stores no match data and uses one outbound stream. It closes the stream when the last subscriber leaves. Because that outbound stream can keep the relay active while fans are connected, its duration counts toward the Workers Free account quota.
 
+### WebSocket transport measurements
+
+The public endpoint defaults to Cloudflare's hibernatable WebSockets to conserve the Free plan compute quota. The smoke test can also compare the opt-in standard WebSocket transport on the same stream. Both modes preserve the sequence cursor and use the same replay code. Standard WebSockets keep the object resident for the duration of the connection, so they are useful for diagnosis and have a less favorable idle compute profile.
+
+The default transport delivered six balls to all 50 clients within 164 ms in a public GitHub-hosted test. The standard transport also passed from a GitHub runner (161 ms) but peaked at 1,952 ms on IPv4 from the local test network. The one-second limit remains sensitive to the network route. Both runs replayed missed balls in order.
+
 ## What changes at 100,000 fans
 
 Socket count, memory per connection, outbound bandwidth and reconnect traffic would hit the single process first. A 450-byte event every 2.8 seconds to 100,000 fans is about 16 MB/s of outbound payload before framing, TLS, chat, and replay. Connections with an overflowing send buffer are dropped and recover by replay. This build caps the hub at 2,000 simultaneous connections to bound local resource use.
