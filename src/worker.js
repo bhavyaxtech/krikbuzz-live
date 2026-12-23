@@ -7,7 +7,8 @@ import { parseCursor } from './cursor.js';
 export { SingaporeRelay } from './singapore-relay.js';
 
 const id = 'demo';
-const interval = 2900;
+// Leave 550 ms of scheduling headroom before the three-second delivery target.
+const interval = 2450;
 const replayBatch = 64;
 const replayCacheSize = 256;
 
@@ -136,15 +137,23 @@ export class MatchRoom extends DurableObject {
       .map(row => [row.seq, this.replayFrames.get(row.seq) ?? JSON.stringify(readBall(row))]);
   }
 
+  overdue() {
+    return Date.now() - this.lastBallAt > interval + 500;
+  }
+
   async checkAlarm() {
-    if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + interval);
+    // A failed alarm retries with exponential backoff and holds back newer alarms, so an overdue ball is delivered here.
+    if (this.overdue()) await this.deliver();
+    else if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + interval);
     this.alarmScheduled = true;
   }
 
   async fetch(request) {
-    if (!this.alarmScheduled || Date.now() - this.lastBallAt > 2 * interval) {
+    if (!this.alarmScheduled || this.overdue()) {
       // Concurrent joins can share the check. Healthy upgrades need no alarm storage read.
-      this.alarmCheck ??= this.checkAlarm().finally(() => { this.alarmCheck = null; });
+      this.alarmCheck ??= this.checkAlarm()
+        .catch(error => console.warn('Match recovery:', error.message))
+        .finally(() => { this.alarmCheck = null; });
       await this.alarmCheck;
     }
     const url = new URL(request.url);
@@ -180,7 +189,11 @@ export class MatchRoom extends DurableObject {
     return new Response(null, { status: 101, webSocket: client, headers: { 'X-Krikbuzz-Socket': mode } });
   }
 
-  async alarm() {
+  alarm() {
+    return this.deliver();
+  }
+
+  async deliver() {
     const now = Date.now();
     if (now - this.lastBallAt >= interval - 100) this.lastBallAt = this.match.tick().timestamp;
     await this.ctx.storage.setAlarm(this.lastBallAt + interval);

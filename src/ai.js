@@ -151,6 +151,23 @@ function alternatives(ball) {
   return [`${batter} takes ${label} off that delivery.`, `${batter} adds ${label} to the total.`];
 }
 
+const patternOf = ball => [ball.kind, ball.batRuns, ball.seq % 3].join(':');
+
+export function savedCommentary(db, scope) {
+  if (!scope) return () => null;
+  const read = db.prepare('SELECT choice FROM ai_choices WHERE scope = ? AND name = ?');
+  const known = new Map();
+  return ball => {
+    const name = patternOf(ball);
+    if (!known.has(name)) {
+      const row = read.get(scope, name);
+      if (!row) return null;
+      known.set(name, JSON.parse(row.choice));
+    }
+    return alternatives(ball)[known.get(name)];
+  };
+}
+
 async function chooseLines(generate, entries) {
   const result = await generate(
     'You are the live cricket commentator. For each ball select the stronger of its two fact-checked lines using index 0 or 1. Vary the style from ball to ball. Return one selection for each supplied sequence without quoting or modifying the text.',
@@ -170,7 +187,7 @@ export async function enrichCommentary(db, id, generate, scope) {
   if (!rows.length) return [];
   const entries = rows.map(row => {
     const ball = decodePayload(row.payload);
-    return { seq: row.seq, options: alternatives(ball), name: [ball.kind, ball.batRuns, row.seq % 3].join(':') };
+    return { seq: row.seq, options: alternatives(ball), name: patternOf(ball) };
   });
   let choices;
   if (scope) {

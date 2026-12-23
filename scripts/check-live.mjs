@@ -18,6 +18,22 @@ const json = async path => {
 };
 const sockets = [];
 
+// Ball timestamps come from the server clock, so measure this machine's offset from it instead of trusting local time.
+async function measureClock() {
+  let best;
+  for (let sample = 0; sample < 12; sample += 1) {
+    const sent = Date.now();
+    const response = await api('/api/health');
+    const received = Date.now();
+    await response.arrayBuffer();
+    const server = Number(response.headers.get('x-server-time'));
+    assert.ok(server, 'The server must send X-Server-Time to measure delivery');
+    const roundTrip = received - sent;
+    if (!best || roundTrip < best.roundTrip) best = { offset: server - (sent + received) / 2, roundTrip };
+  }
+  return best;
+}
+
 function connect(since, mode = socketMode) {
   const url = new URL('/ws', base);
   url.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -53,6 +69,7 @@ function connect(since, mode = socketMode) {
 try {
   assert.match(await (await api('/')).text(), /Krikbuzz Live/);
   assert.deepEqual(await json('/api/health'), { status: 'ok' });
+  const clock = await measureClock();
   const { match, balls } = await json('/api/matches/demo/snapshot');
   assert.equal(balls.at(-1).seq, match.seq);
   const audience = Array.from({ length: 50 }, (_, index) => connect(
@@ -72,6 +89,11 @@ try {
       'Every fan must receive the same delivery sequence once and in order',
     );
   }
+  const clockAfter = await measureClock();
+  assert.ok(Math.abs(clockAfter.offset - clock.offset) < 100 + (clock.roundTrip + clockAfter.roundTrip) / 2,
+    'The local clock moved during the run, so its delivery times are unreliable');
+  if (clockAfter.roundTrip < clock.roundTrip) Object.assign(clock, clockAfter);
+  const latencyOf = ball => Math.round(ball.receivedAt + clock.offset - ball.timestamp);
   const deliveries = [];
   const maxByMode = {};
   const maxByRoute = {};
@@ -80,12 +102,12 @@ try {
     const received = audience.map(fan => fan.events.find(event => event.type === 'ball' && event.seq === seq));
     assert.ok(received.every(Boolean), 'Every fan must get every new ball');
     assert.ok(received.every(ball => ball.timestamp === received[0].timestamp), 'Ball timestamps must be consistent');
-    const latencies = received.map(ball => ball.receivedAt - ball.timestamp).sort((a, b) => a - b);
-    assert.ok(latencies[0] >= 0, 'Synchronize the test and server clocks before comparing delivery times');
+    const latencies = received.map(latencyOf).sort((a, b) => a - b);
+    assert.ok(latencies[0] >= -clock.roundTrip, 'A ball arrived before it was created, so the clock measurement is wrong');
     for (const [index, ball] of received.entries()) {
       const fan = audience[index];
       const route = routeFor(fan);
-      const latency = ball.receivedAt - ball.timestamp;
+      const latency = latencyOf(ball);
       maxByMode[fan.mode] = Math.max(maxByMode[fan.mode] ?? 0, latency);
       maxByRoute[route] = Math.max(maxByRoute[route] ?? 0, latency);
     }
@@ -93,7 +115,7 @@ try {
     const spread = lastArrival - latencies[0];
     deliveries.push({ seq, lastArrival, spread });
     const p95 = latencies[Math.ceil(latencies.length * 0.95) - 1];
-    console.log(`Ball ${seq}: ${lastArrival} ms to reach all clients, ${p95} ms p95, ${spread} ms arrival spread`);
+    console.log(`Ball ${seq}: first client ${latencies[0]} ms, p95 ${p95} ms, slowest ${lastArrival} ms, arrival spread ${spread} ms`);
   }
 
   first.socket.close();
@@ -120,6 +142,7 @@ try {
     routes[route] = (routes[route] ?? 0) + 1;
   }
   console.log(JSON.stringify({
+    clockOffsetMs: Math.round(clock.offset), clockRoundTripMs: clock.roundTrip,
     clients: audience.length, liveBallsPerClient: last.seq - readyThrough,
     maxDeliveryMs: Math.max(...deliveries.map(ball => ball.lastArrival)),
     maxArrivalSpreadMs: Math.max(...deliveries.map(ball => ball.spread)),

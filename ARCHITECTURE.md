@@ -42,15 +42,15 @@ An over is open until its first delivery, including an extra. During a running o
 
 ## AI guardrails
 
-The simulator publishes immediate commentary derived from the ball. A background job reads outstanding balls and sends the model pairs of complete, fact-checked lines. The server validates the returned choice indices, saves each selected line and publishes a follow-up. Provider backoff keeps the feed independent of the model.
+The simulator publishes immediate commentary derived from the ball. When a model choice is already saved for the delivery pattern, the selected line ships with the ball. Otherwise a background job reads outstanding balls and sends the model pairs of complete, fact-checked lines. The server validates the returned choice indices, saves each selected line and publishes a follow-up. Provider backoff keeps the feed independent of the model.
 
 “Ask the match” recognizes common questions locally. For other phrasing, it requires a single supported topic before asking the model to confirm that the question requests the corresponding current-game statistic. SQL and server formatting generate every numeric answer. Unsupported questions receive a refusal. A model completion cannot supply a number or add a new database operation. Chat uses a fast local abuse filter followed by the model with a strict allow/block response when configured. Messages appear in the room only after moderation and a successful insert. Innings summaries use the same validated selection approach for three server-computed statements.
 
 ## Cloudflare Free limits
 
-A Durable Object alarm schedules deliveries every 2.9 seconds. The ball row carries the compressed post-delivery state so the Cloudflare simulator can recover from the newest row without a second state write on every ball. The primary key services replay. Cloudflare queries for innings and match totals use the first delivery sequence as a range bound. The Worker uses cached model choices to avoid making a provider request per delivery.
+A Durable Object alarm schedules deliveries every 2.45 seconds to leave 550 ms for scheduling delays before a three-second gap. A request that finds the match overdue now delivers the ball itself. The ball row carries the compressed post-delivery state so the Cloudflare simulator can recover from the newest row without a second state write on every ball. The primary key services replay. Cloudflare queries for innings and match totals use the first delivery sequence as a range bound. The Worker uses cached model choices to avoid making a provider request per delivery.
 
-The default cadence is about 29,800 deliveries and alarm schedules per day. One row insert, one alarm schedule and at most one commentary update per delivery use about 89,400 of the account's 100,000 daily Durable Object row writes before other activity. Free limits are account-wide. Alarms may run late during provider maintenance. The live simulator and chat depend on those account quotas, and AI features also depend on the Workers AI or Gemini quota.
+The default cadence is about 35,300 deliveries and alarm schedules per day. A saved model choice is written with its ball, so a delivery normally costs one row insert and one alarm schedule. That is about 70,500 of the account's 100,000 daily Durable Object row writes before other activity. Free limits are account-wide. Alarms may run late during provider maintenance. The live simulator and chat depend on those account quotas, and AI features also depend on the Workers AI or Gemini quota.
 
 ### Singapore WebSocket relay
 
@@ -62,7 +62,9 @@ The relay stores no match data and uses one outbound stream. It closes the strea
 
 The public endpoint defaults to Cloudflare's hibernatable WebSockets to conserve the Free plan compute quota. The smoke test can also compare the opt-in standard WebSocket transport on the same stream. Both modes preserve the sequence cursor and use the same replay code. Standard WebSockets keep the object resident for the duration of the connection, so they are useful for diagnosis and have a less favorable idle compute profile.
 
-On the release build, the default public link delivered six balls to all 50 clients in at most 111 ms from a GitHub-hosted runner. A separate six-ball run from the local network reached all 50 clients within 1 second on four balls and peaked at 2,800 ms. Both runs delivered every ball exactly once in order and replayed missed balls in sequence. The 1-second target depends on the public route. [GitHub Actions run](https://github.com/bhavyaxtech/krikbuzz-live/actions/runs/51327237668)
+On the release build, the default public link delivered six balls to all 50 clients in at most 111 ms from a GitHub-hosted runner. A separate six-ball run from the local network reached all 50 clients within 1 second on four balls and peaked at 2,800 ms. Both runs delivered every ball exactly once in order and replayed missed balls in sequence. Neither run recorded clock offset or the state of the local link.
+
+The GitHub Actions run records the six-ball measurement above. The updated smoke test estimates clock offset and reports both first and last arrivals so future runs can distinguish overall delay from differences between clients. [GitHub Actions run](https://github.com/bhavyaxtech/krikbuzz-live/actions/runs/51327237668)
 
 ## What changes at 100,000 fans
 

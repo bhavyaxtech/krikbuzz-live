@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import express from 'express';
 import helmet from 'helmet';
-import { askMatch, enrichCommentary, moderate, summarizeInnings } from './ai.js';
+import { askMatch, enrichCommentary, moderate, savedCommentary, summarizeInnings } from './ai.js';
 import { authenticate, checkPassword, cleanEmail, hashPassword, revoke, seedUser, startSession, validEmail, validPassword } from './auth.js';
 import { buckets, oversPerInnings } from './cricket.js';
 import { parseCursor } from './cursor.js';
@@ -31,12 +31,13 @@ export async function createMatchServer({
     contentSecurityPolicy: { directives: { upgradeInsecureRequests: null, connectSrc: ["'self'"], imgSrc: ["'self'", 'data:'] } },
     strictTransportSecurity: process.env.NODE_ENV === 'production' ? undefined : false,
   }));
-  app.use('/api', (_, res, next) => { res.set('Cache-Control', 'no-store'); next(); });
+  app.use('/api', (_, res, next) => { res.set({ 'Cache-Control': 'no-store', 'X-Server-Time': String(Date.now()) }); next(); });
   app.use(express.json({ limit: '12kb' }));
   const server = createServer(app);
   const hub = hubFactory(server, db);
   const pending = new Set();
   const limits = new Map();
+  const commentate = savedCommentary(db, generate && aiChoiceScope);
   let closing = false;
   let commentaryRunning = false;
   let retryAt = 0;
@@ -49,7 +50,7 @@ export async function createMatchServer({
   }
 
   function tick() {
-    const ball = advance(db, demoId, choose);
+    const ball = advance(db, demoId, choose, commentate);
     hub.broadcast(demoId, ball);
     if (ball.overResult) hub.broadcast(demoId, { type: 'leaderboard', leaderboard: leaderboard(db, demoId) });
     if (ball.score.complete && generate) {

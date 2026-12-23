@@ -81,7 +81,7 @@ export function describeMatch(id, { seq, state }) {
   };
 }
 
-export function advance(db, id, choose = outcome) {
+export function advance(db, id, choose = outcome, commentate = () => null) {
   return transaction(db, () => {
     const current = matchState(db, id);
     let state = current.state;
@@ -100,9 +100,12 @@ export function advance(db, id, choose = outcome) {
     const { settled } = delivery;
     const ball = {
       ...delivery.ball, type: 'ball', matchId: id, seq, timestamp: Date.now(),
-      prediction: upcoming(delivery.state), commentary: basicCommentary(delivery.ball),
+      prediction: upcoming(delivery.state),
       inningsStart: state.inningsStart, gameStart: state.gameStart,
     };
+    const aiLine = commentate(ball);
+    ball.commentary = aiLine ?? basicCommentary(ball);
+    if (aiLine) ball.ai = true;
     if (settled) {
       const answer = bucketOf(settled.runs);
       const update = db.prepare('UPDATE predictions SET points = ? WHERE match_id = ? AND innings = ? AND over = ? AND bucket = ?');
@@ -118,11 +121,11 @@ export function advance(db, id, choose = outcome) {
     const payload = JSON.stringify(ball);
     const nextState = JSON.stringify(delivery.state);
     if (db.edge) {
-      db.prepare('INSERT INTO balls (match_id, seq, innings, over, batter, bat_runs, payload, next_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-        .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, deflateRawSync(payload), deflateRawSync(nextState));
+      db.prepare('INSERT INTO balls (match_id, seq, innings, over, batter, bat_runs, payload, ai_line, next_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, deflateRawSync(payload), aiLine, deflateRawSync(nextState));
     } else {
-      db.prepare('INSERT INTO balls (match_id, seq, innings, over, batter, bat_runs, payload) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, payload);
+      db.prepare('INSERT INTO balls (match_id, seq, innings, over, batter, bat_runs, payload, ai_line) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, payload, aiLine);
       db.prepare('UPDATE matches SET seq = ?, state = ? WHERE id = ?').run(seq, nextState, id);
     }
     return ball;

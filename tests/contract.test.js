@@ -184,6 +184,22 @@ test('free-tier commentary reuses model choices while keeping delivery facts cur
   assert.match(next[0].commentary, /Rohan Kulkarni adds a single/);
 });
 
+test('a saved model choice ships with the ball and needs no later commentary update', async t => {
+  const generate = async (_prompt, entries) => ({ choices: entries.map(() => 1) });
+  const app = await boot(t, { generate, aiChoiceScope: 'test-saved-scope' });
+  const fresh = app.tick();
+  assert.equal(fresh.ai, undefined);
+  for (let i = 0; i < 2; i++) app.tick();
+  await enrichCommentary(app.db, 'demo', generate, 'test-saved-scope');
+  const ball = app.tick();
+  assert.equal(ball.ai, true);
+  assert.match(ball.commentary, new RegExp(`${ball.batter} adds a single to the total`));
+  const [stored] = (await app.request(`${root}/balls?since=3`)).data.balls;
+  assert.equal(stored.commentary, ball.commentary);
+  assert.equal(stored.ai, true);
+  assert.deepEqual(await enrichCommentary(app.db, 'demo', generate, 'test-saved-scope'), []);
+});
+
 test('Workers AI uses the same structured output contract as Gemini', async () => {
   const schema = { type: 'object', properties: { allowed: { type: 'boolean' } }, required: ['allowed'] };
   const generate = makeWorkersAI({ async run(model, options) {

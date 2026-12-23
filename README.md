@@ -2,7 +2,7 @@
 
 Krikbuzz Live is a mobile-first cricket match centre for the India AI Open Full Stack Developer Build track. The `demo` room continuously simulates five-over games between fictional Mumbai and Bengaluru teams. Guests can follow the score and ask questions. Signed-in fans can predict overs and join the chat.
 
-[Open the live match centre](https://krikbuzz-live.krikbuzz-live.workers.dev/) Â· [India AI Open problem statement](https://placement.acciojob.com/aiopen/)
+[Open the live match centre](https://krikbuzz-live.krikbuzz-live.workers.dev/) · [India AI Open problem statement](https://placement.acciojob.com/aiopen/)
 
 ## Run locally
 
@@ -46,7 +46,7 @@ For a Free Tier deployment, set `GEMINI_REUSE_CHOICES=true`. The first few deliv
 | M3 WebSockets | Ordered catch-up and fan-out. The local suite checks 50 simultaneous clients and crosses replay page boundaries while balls arrive. |
 | M4 Predictions | One pick per fan and over. Exact picks score 10, adjacent picks score 3. Predictions for overs that never start are void. The leaderboard updates on each completed over. |
 | M5 Chat | WebSocket delivery and a persisted sliding window of 5 attempts per 10 seconds. A local abuse filter runs before model moderation. |
-| M6 Match AI | Draft commentary is available with the ball. Structured model selections update the feed asynchronously. On the free deployment, model choices are reused for equivalent delivery patterns. Answers come from recorded balls and server-calculated stats. |
+| M6 Match AI | Draft commentary is available with the ball. Structured model selections update the feed asynchronously. On the free deployment, model choices are reused for equivalent delivery patterns and ship with the ball once saved. Answers come from recorded balls and server-calculated stats. |
 | M7 Product quality | Responsive UI, score reconnect state, recent deliveries, authentication dialogs, and keyboard-accessible forms. |
 | G1 Redis fan-out | Single Node instance in this build. |
 | G2 Innings summary | Three grounded highlights, ordered by the configured model. Covered with a mock provider. |
@@ -83,7 +83,9 @@ npx wrangler dev --local --port 8788
 node scripts/check-live.mjs http://127.0.0.1:8788
 ```
 
-The smoke test measures delivery from the server timestamp to the last of 50 clients. Use a machine with a synchronized clock and pass the public URL to reproduce the submission check. The output shows which network routes the WebSocket clients used. Add a final `4` or `6` to test a single IP family as a diagnostic. The route label includes `singapore` when the connection uses the regional relay. The manual **Live WebSocket check** GitHub Actions workflow runs the same 50-client test from a standard public Linux runner. It accepts `default`, `mixed`, `standard`, or `hibernation` for comparisons.
+The smoke test measures delivery from the server timestamp to the last of 50 clients. It reads `X-Server-Time` to correct for the test machine's clock and prints the first and slowest client for each ball. Compare the first and last arrival to see whether delays affect all clients or only some connections. Pass the public URL to reproduce the submission check. The output shows which network routes the WebSocket clients used. Add a final `4` or `6` to test a single IP family as a diagnostic. The route label includes `singapore` when the connection uses the regional relay. The manual **Live WebSocket check** GitHub Actions workflow runs the same 50-client test from a standard public Linux runner. It accepts `default`, `mixed`, `standard`, or `hibernation` for comparisons.
+
+To check the signed-in features, run `node scripts/check-flows.mjs <url>`. It signs up two throwaway fans, places picks, confirms the lock and settlement, checks chat delivery and the 429 limit, and reports the longest gap between balls. It leaves those accounts and five chat messages in the room. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in the shell to include the admin simulate route.
 
 Deploy to an account that has Workers Free enabled with `npx wrangler deploy`. Open the site or call `/api/health` to start the match alarm. In the Worker dashboard, use **Settings → Variables and Secrets → Add → Secret** for `GEMINI_API_KEY` and optionally the private admin credentials `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Cloudflare uses the quota-saving commentary mode automatically. Keep Gemini billing disabled for the Free Tier.
 
@@ -103,6 +105,7 @@ Verify the public deployment in a fresh browser session. Check that successive b
 | --- | --- | --- |
 | OpenAI Codex | Drafted the match server, client, tests, setup and architecture docs from the Round 2 brief. | Compared the endpoint names with the expanded portal brief and ran the local contract and cricket tests. |
 | ImageGen | Generated the stadium image in `public/stadium.webp` using the built-in image generation tool. | Inspected the result and checked that score text is readable over the image. |
+| Claude Code | Diagnosed delivery latency, fixed match recovery and cadence, and wrote the clock-corrected and signed-in checks. | Imported as a patch. The local test suite and Worker build verify the import. |
 | Gemini and Workers AI | Runtime providers for commentary, question intent, moderation, and highlights. | Tests use injected model responses and check that displayed numbers come from the database. |
 
 ImageGen prompt used for the stadium
