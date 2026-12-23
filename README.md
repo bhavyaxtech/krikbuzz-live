@@ -31,7 +31,9 @@ Set `GEMINI_API_KEY` in the ignored `.env` file or your host's environment setti
 
 With no key, the simulator delivers template commentary, supported questions use the built-in intents, chat uses the local abuse filter, and innings highlights are disabled. With a key configured, chat rejects model outages with HTTP 503 so unreviewed messages stay out of the room.
 
-[Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output)
+For a Free Tier deployment, set `GEMINI_REUSE_CHOICES=true`. The first few delivery patterns are sent to Gemini and their choices are persisted. Later deliveries use the cached model choice with their own batter, bowler and run facts. Innings highlights reuse the preferred ordering and substitute each innings' figures. Chat moderation and open-ended question classification still use live requests and are subject to your project's quotas. Keep billing disabled on the Gemini project to avoid charges.
+
+[Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output) · [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
 
 ## Feature status
 

@@ -2,6 +2,7 @@ import { makeGemini } from './ai.js';
 import { createMatchServer } from './server.js';
 
 const { env } = process;
+const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
 const port = Number(env.PORT || 3000);
 const interval = Number(env.BALL_INTERVAL_MS || 2800);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
@@ -9,7 +10,8 @@ if (!Number.isInteger(interval) || interval < 250 || interval > 3000) throw new 
 const match = await createMatchServer({
   dbPath: env.DB_PATH || './data/krikbuzz.sqlite',
   interval,
-  generate: makeGemini(env.GEMINI_API_KEY, env.GEMINI_MODEL || 'gemini-3.5-flash-lite'),
+  generate: makeGemini(env.GEMINI_API_KEY, model),
+  aiChoiceScope: env.GEMINI_REUSE_CHOICES === 'true' ? 'v1:' + model : undefined,
   seedDemoFan: env.SEED_DEMO_FAN === 'true',
   admin: env.ADMIN_EMAIL || env.ADMIN_PASSWORD ? { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD } : undefined,
   trustProxy: env.TRUST_PROXY === '1',

@@ -45,6 +45,10 @@ export function openStore(path) {
     );
     CREATE INDEX IF NOT EXISTS chat_attempts_time ON chat_attempts(created_at);
     CREATE INDEX IF NOT EXISTS chat_attempts_user ON chat_attempts(user_id, created_at);
+    CREATE TABLE IF NOT EXISTS ai_choices (
+      scope TEXT NOT NULL, name TEXT NOT NULL, choice TEXT NOT NULL,
+      PRIMARY KEY(scope, name)
+    );
     CREATE TABLE IF NOT EXISTS innings_summaries (
       match_id TEXT NOT NULL REFERENCES matches(id), innings INTEGER NOT NULL, highlights TEXT NOT NULL,
       PRIMARY KEY(match_id, innings)

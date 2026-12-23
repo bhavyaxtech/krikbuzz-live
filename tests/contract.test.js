@@ -165,6 +165,22 @@ test('grounded answers and AI selected commentary and innings highlights', { tim
   assert.match(summary.highlights[1], /120\/0 in 5\.0 overs/);
 });
 
+test('free-tier commentary reuses model choices while keeping delivery facts current', async t => {
+  const app = await boot(t);
+  let calls = 0;
+  const generate = async (_prompt, entries) => {
+    calls += 1;
+    return { choices: entries.map(() => 1) };
+  };
+  for (let i = 0; i < 3; i++) app.tick();
+  await enrichCommentary(app.db, 'demo', generate, 'test-free-scope');
+  for (let i = 0; i < 3; i++) app.tick();
+  const next = await enrichCommentary(app.db, 'demo', generate, 'test-free-scope');
+  assert.equal(calls, 1);
+  assert.deepEqual(next.map(event => event.seq), [4, 5, 6]);
+  assert.match(next[0].commentary, /Rohan Kulkarni adds a single/);
+});
+
 test('Gemini adapter uses structured output and validates provider failures', async () => {
   const provider = makeGemini('fake-key', 'gemini-test', async (url, options) => {
     assert.match(url, /gemini-test:generateContent$/);

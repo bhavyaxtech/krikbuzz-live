@@ -119,10 +119,7 @@ function alternatives(ball) {
   return [`${batter} takes ${label} off that delivery.`, `${batter} adds ${label} to the total.`];
 }
 
-export async function enrichCommentary(db, id, generate) {
-  const rows = db.prepare('SELECT seq, payload FROM balls WHERE match_id = ? AND ai_line IS NULL ORDER BY seq LIMIT 18').all(id);
-  if (!rows.length) return [];
-  const entries = rows.map(row => ({ seq: row.seq, options: alternatives(JSON.parse(row.payload)) }));
+async function chooseLines(generate, entries) {
   const result = await generate(
     'You are the live cricket commentator. For each ball select the stronger of its two fact-checked lines using index 0 or 1. Vary the style from ball to ball. Return one selection for each supplied sequence without quoting or modifying the text.',
     entries, { type: 'object', required: ['choices'], properties: { choices: {
@@ -131,14 +128,43 @@ export async function enrichCommentary(db, id, generate) {
   );
   if (!Array.isArray(result?.choices) || result.choices.length !== entries.length ||
       result.choices.some(choice => choice !== 0 && choice !== 1)) throw new Error('Invalid commentary choices');
+  return result.choices;
+}
+
+export async function enrichCommentary(db, id, generate, scope) {
+  const rows = db.prepare('SELECT seq, payload FROM balls WHERE match_id = ? AND ai_line IS NULL ORDER BY seq LIMIT ?')
+    .all(id, scope ? 120 : 18);
+  if (!rows.length) return [];
+  const entries = rows.map(row => {
+    const ball = JSON.parse(row.payload);
+    return { seq: row.seq, options: alternatives(ball), name: [ball.kind, ball.batRuns, row.seq % 3].join(':') };
+  });
+  let choices;
+  if (scope) {
+    const found = new Map(db.prepare('SELECT name, choice FROM ai_choices WHERE scope = ?')
+      .all(scope).map(row => [row.name, JSON.parse(row.choice)]));
+    const examples = new Map();
+    for (const entry of entries) if (!found.has(entry.name)) examples.set(entry.name, entry);
+    if (examples.size) {
+      const selected = await chooseLines(generate, [...examples.values()]);
+      const insert = db.prepare('INSERT OR IGNORE INTO ai_choices VALUES (?, ?, ?)');
+      [...examples.keys()].forEach((name, index) => {
+        insert.run(scope, name, JSON.stringify(selected[index]));
+        found.set(name, selected[index]);
+      });
+    }
+    choices = entries.map(entry => found.get(entry.name));
+  } else {
+    choices = await chooseLines(generate, entries);
+  }
   return transaction(db, () => entries.map(({ seq, options }, index) => {
-    const commentary = options[result.choices[index]];
+    const commentary = options[choices[index]];
     db.prepare('UPDATE balls SET ai_line = ? WHERE match_id = ? AND seq = ?').run(commentary, id, seq);
     return { type: 'commentary', seq, commentary, ai: true };
   }));
 }
 
-export async function summarizeInnings(db, id, ball, generate) {
+export async function summarizeInnings(db, id, ball, generate, scope) {
   const totals = db.prepare(`
     SELECT SUM(bat_runs = 4) AS fours, SUM(bat_runs = 6) AS sixes
     FROM balls WHERE match_id = ? AND innings = ?
@@ -148,11 +174,18 @@ export async function summarizeInnings(db, id, ball, generate) {
     `The innings featured ${totals.fours} fours and ${totals.sixes} sixes.`,
     `The final over added ${ball.overResult.runs} runs.`,
   ];
-  const result = await generate('Order the three fact-checked highlights by importance. Return each index exactly once.', lines, {
-    type: 'object', required: ['order'], properties: { order: { type: 'array', items: { type: 'integer', enum: [0, 1, 2] }, minItems: 3, maxItems: 3 } },
-  });
-  if (!Array.isArray(result?.order) || [...result.order].sort().join() !== '0,1,2') throw new Error('Invalid highlights');
-  const highlights = result.order.map(index => lines[index]);
+  const cached = scope && db.prepare('SELECT choice FROM ai_choices WHERE scope = ? AND name = ?')
+    .get(scope, 'highlights');
+  let order = cached && JSON.parse(cached.choice);
+  if (!order) {
+    const result = await generate('Order the three fact-checked highlights by importance. Return each index exactly once.', lines, {
+      type: 'object', required: ['order'], properties: { order: { type: 'array', items: { type: 'integer', enum: [0, 1, 2] }, minItems: 3, maxItems: 3 } },
+    });
+    order = result?.order;
+    if (!Array.isArray(order) || [...order].sort().join() !== '0,1,2') throw new Error('Invalid highlights');
+    if (scope) db.prepare('INSERT OR IGNORE INTO ai_choices VALUES (?, ?, ?)').run(scope, 'highlights', JSON.stringify(order));
+  }
+  const highlights = order.map(index => lines[index]);
   db.prepare('INSERT OR REPLACE INTO innings_summaries VALUES (?, ?, ?)').run(id, ball.innings, JSON.stringify(highlights));
   return { type: 'summary', innings: ball.innings, highlights };
 }

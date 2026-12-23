@@ -15,7 +15,7 @@ const demoId = 'demo';
 
 export async function createMatchServer({
   dbPath = ':memory:', interval = 2800, generate = null, choose,
-  seedDeliveries = 12, seedDemoFan = false, admin, trustProxy = false,
+  seedDeliveries = 12, seedDemoFan = false, admin, trustProxy = false, aiChoiceScope,
 } = {}) {
   const db = openStore(dbPath);
   if (admin) await seedUser(db, { ...admin, email: cleanEmail(admin.email), name: 'Match Admin', role: 'admin' });
@@ -52,7 +52,7 @@ export async function createMatchServer({
     hub.broadcast(demoId, ball);
     if (ball.overResult) hub.broadcast(demoId, { type: 'leaderboard', leaderboard: leaderboard(db, demoId) });
     if (ball.score.complete && generate) {
-      job(async () => hub.broadcast(demoId, await summarizeInnings(db, demoId, ball, generate)));
+      job(async () => hub.broadcast(demoId, await summarizeInnings(db, demoId, ball, generate, aiChoiceScope)));
     }
     return ball;
   }
@@ -227,7 +227,7 @@ export async function createMatchServer({
     commentaryRunning = true;
     job(async () => {
       try {
-        for (const event of await enrichCommentary(db, demoId, generate)) hub.broadcast(demoId, event);
+        for (const event of await enrichCommentary(db, demoId, generate, aiChoiceScope)) hub.broadcast(demoId, event);
       } catch (error) {
         retryAt = Date.now() + 30_000;
         throw error;
