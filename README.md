@@ -107,6 +107,7 @@ Verify the public deployment in a fresh browser session. Check that successive b
 | Tool | Contribution | Verification |
 | --- | --- | --- |
 | OpenAI Codex | Added structured match questions, replay blocks, socket recovery, admin rotation, a validated template library, CI and keyboard fixes. | Used fixed game fixtures, local Worker tests, a Chromium network outage and mobile and desktop focus checks. |
+| OpenAI Codex | Corrected conversational intent confirmation and added an admin-only moderation preview. | Compared Workers AI responses with parsed queries and checked model decisions without publishing test messages. |
 | OpenAI Codex | Drafted the match server, client, tests, setup and architecture docs from the Round 2 brief. | Compared the endpoint names with the expanded portal brief and ran the local contract and cricket tests. |
 | ImageGen | Generated the stadium image in `public/stadium.webp` using the built-in image generation tool. | Inspected the result and checked that score text is readable over the image. |
 | Claude Code | Diagnosed delivery latency, fixed match recovery and cadence, and wrote the clock-corrected and signed-in checks. | Imported as a patch. The local test suite and Worker build verify the import. |

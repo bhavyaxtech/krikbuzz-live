@@ -82,6 +82,8 @@ test('conversational queries verify typed fields and cannot change the statistic
     };
     assert.match(await askMatch(db,'demo',q,model),answer);
     assert.deepEqual(observed.input.candidate,expected);
+    assert.deepEqual(observed.schema.properties.metric.enum,[metric,'unknown']);
+    for (const key of ['team','player','period']) assert.deepEqual(observed.schema.properties[key].enum,[expected[key]]);
     for (const field of Object.values(observed.schema.properties)) {
       assert.equal(field.type,'string');
       assert.ok(field.enum.every(v=>typeof v === 'string'));
