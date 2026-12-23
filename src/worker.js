@@ -37,6 +37,8 @@ export class MatchRoom extends DurableObject {
     this.db = edgeDatabase(ctx.storage);
     this.nextCleanup = Date.now() + 60_000;
     this.nextCommentary = 0;
+    this.alarmScheduled = false;
+    this.alarmCheck = null;
     this.readySockets = new Set(ctx.getWebSockets(id).filter(socket => socket.deserializeAttachment()?.ready));
     this.replayFrames = new Map();
     this.standardSockets = new Set();
@@ -134,8 +136,17 @@ export class MatchRoom extends DurableObject {
       .map(row => [row.seq, this.replayFrames.get(row.seq) ?? JSON.stringify(readBall(row))]);
   }
 
-  async fetch(request) {
+  async checkAlarm() {
     if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + interval);
+    this.alarmScheduled = true;
+  }
+
+  async fetch(request) {
+    if (!this.alarmScheduled || Date.now() - this.lastBallAt > 2 * interval) {
+      // Concurrent joins can share the check. Healthy upgrades need no alarm storage read.
+      this.alarmCheck ??= this.checkAlarm().finally(() => { this.alarmCheck = null; });
+      await this.alarmCheck;
+    }
     const url = new URL(request.url);
     if (url.pathname !== '/ws') return this.handleAPI(request);
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') return new Response('Upgrade required', { status: 426 });
@@ -171,12 +182,13 @@ export class MatchRoom extends DurableObject {
 
   async alarm() {
     const now = Date.now();
+    if (now - this.lastBallAt >= interval - 100) this.lastBallAt = this.match.tick().timestamp;
+    await this.ctx.storage.setAlarm(this.lastBallAt + interval);
+    this.alarmScheduled = true;
     if (now >= this.nextCleanup) {
       this.match.cleanSessions();
       this.nextCleanup = now + 60_000;
     }
-    if (now - this.lastBallAt >= interval - 100) this.lastBallAt = this.match.tick().timestamp;
-    await this.ctx.storage.setAlarm(this.lastBallAt + interval);
     if (now >= this.nextCommentary) {
       this.nextCommentary = now + 6000;
       this.match.updateCommentary();

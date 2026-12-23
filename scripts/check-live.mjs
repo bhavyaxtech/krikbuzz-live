@@ -74,6 +74,8 @@ try {
   }
   const deliveries = [];
   const maxByMode = {};
+  const maxByRoute = {};
+  const routeFor = fan => [fan.network, fan.edge, fan.relay, fan.mode].filter(Boolean).join(' ') || 'unknown';
   for (let seq = readyThrough + 1; seq <= last.seq; seq += 1) {
     const received = audience.map(fan => fan.events.find(event => event.type === 'ball' && event.seq === seq));
     assert.ok(received.every(Boolean), 'Every fan must get every new ball');
@@ -81,8 +83,11 @@ try {
     const latencies = received.map(ball => ball.receivedAt - ball.timestamp).sort((a, b) => a - b);
     assert.ok(latencies[0] >= 0, 'Synchronize the test and server clocks before comparing delivery times');
     for (const [index, ball] of received.entries()) {
-      const mode = audience[index].mode;
-      maxByMode[mode] = Math.max(maxByMode[mode] ?? 0, ball.receivedAt - ball.timestamp);
+      const fan = audience[index];
+      const route = routeFor(fan);
+      const latency = ball.receivedAt - ball.timestamp;
+      maxByMode[fan.mode] = Math.max(maxByMode[fan.mode] ?? 0, latency);
+      maxByRoute[route] = Math.max(maxByRoute[route] ?? 0, latency);
     }
     const lastArrival = latencies.at(-1);
     const spread = lastArrival - latencies[0];
@@ -111,14 +116,14 @@ try {
   assert.equal(forbidden.status, 401);
   const routes = {};
   for (const fan of audience) {
-    const route = [fan.network, fan.edge, fan.relay, fan.mode].filter(Boolean).join(' ') || 'unknown';
+    const route = routeFor(fan);
     routes[route] = (routes[route] ?? 0) + 1;
   }
   console.log(JSON.stringify({
     clients: audience.length, liveBallsPerClient: last.seq - readyThrough,
     maxDeliveryMs: Math.max(...deliveries.map(ball => ball.lastArrival)),
     maxArrivalSpreadMs: Math.max(...deliveries.map(ball => ball.spread)),
-    routes, maxByMode, replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true,
+    routes, maxByMode, maxByRoute, replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true,
   }));
   assert.ok(deliveries.every(ball => ball.lastArrival <= 1000), 'Every live ball must reach all clients within one second of creation');
 } finally {
