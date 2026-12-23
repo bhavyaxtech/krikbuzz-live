@@ -1,14 +1,23 @@
 services:
   - type: web
     name: krikbuzz-live
-    runtime: docker
-    plan: starter
+    region: singapore
+    runtime: node
+    plan: 0.5c-512mb
+    buildCommand: npm ci --omit=dev
+    startCommand: npm start
     healthCheckPath: /api/health
     disk:
       name: krikbuzz-data
-      mountPath: /data
+      mountPath: /var/data
       sizeGB: 3
     envVars:
+      - key: NODE_VERSION
+        value: "22.22.2"
+      - key: NODE_ENV
+        value: production
+      - key: DB_PATH
+        value: /var/data/krikbuzz.sqlite
       - key: TRUST_PROXY
         value: "1"
       - key: GEMINI_API_KEY

@@ -70,7 +70,7 @@ The prediction target is exposed as `prediction: { innings, over }` on the match
 
 ## Host the app
 
-Run the included Dockerfile on one always-on service with WebSocket support and persistent storage. The container listens on port 3000 unless the host supplies `PORT`. Mount a persistent volume at `/data` that is writable by the container's `node` user (UID 1000). For Render, the included `render.yaml` requests a paid Starter web service with a 3 GB persistent disk. The simulator writes roughly 31,000 deliveries a day at the default interval, so check disk usage during the demo. Configure the secret values in the host dashboard.
+Run the included Dockerfile on one always-on service with WebSocket support and persistent storage. The container listens on port 3000 unless the host supplies `PORT`. Mount a persistent volume at `/data` that is writable by the container's `node` user (UID 1000). For Render, the included `render.yaml` uses its Node runtime in Singapore with the 0.5 vCPU, 512 MB plan and a 3 GB persistent disk. The Render service stores its database under `/var/data`. The simulator writes roughly 31,000 deliveries a day at the default interval, so check disk usage during the demo. Configure the secret values in the host dashboard.
 
 [Render WebSockets](https://render.com/docs/websocket) · [Render persistent disks](https://render.com/docs/disks)
 
