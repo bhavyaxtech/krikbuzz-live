@@ -52,6 +52,12 @@ A Durable Object alarm schedules deliveries every 2.9 seconds. The ball row carr
 
 The default cadence is about 29,800 deliveries and alarm schedules per day. One row insert, one alarm schedule and at most one commentary update per delivery use about 89,400 of the account's 100,000 daily Durable Object row writes before other activity. Free limits are account-wide. Alarms may run late during provider maintenance. The live simulator and chat depend on those account quotas, and moderation also depends on Google AI Studio quotas when Gemini is enabled.
 
+### Singapore WebSocket relay
+
+Connections that enter Cloudflare at Singapore use a single regional relay. It opens one upstream WebSocket to the match room while there are subscribers and sends each received event to the regional sockets. The origin stays the only writer and the replay source. The relay shares concurrent replay-page requests and keeps a bounded recent-frame cache. After a lost upstream connection, affected fans reconnect with their last sequence. Initial relay failures fall back to the origin, and other Cloudflare points of presence connect to the origin directly.
+
+The relay stores no match data and uses one outbound stream. It closes the stream when the last subscriber leaves. Because that outbound stream can keep the relay active while fans are connected, its duration counts toward the Workers Free account quota.
+
 ## What changes at 100,000 fans
 
 Socket count, memory per connection, outbound bandwidth and reconnect traffic would hit the single process first. A 450-byte event every 2.8 seconds to 100,000 fans is about 16 MB/s of outbound payload before framing, TLS, chat, and replay. Connections with an overflowing send buffer are dropped and recover by replay. This build caps the hub at 2,000 simultaneous connections to bound local resource use.

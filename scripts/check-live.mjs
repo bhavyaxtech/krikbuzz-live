@@ -5,6 +5,8 @@ const base = new URL(process.argv[2]);
 if (!['http:', 'https:'].includes(base.protocol)) throw new Error('Use an HTTP or HTTPS app URL.');
 const family = Number(process.argv[3] ?? 0);
 if (![0, 4, 6].includes(family)) throw new Error('Use 0 for the default route, 4 for IPv4, or 6 for IPv6.');
+const ballCount = Number(process.argv[4] ?? 3);
+if (!Number.isInteger(ballCount) || ballCount < 1 || ballCount > 30) throw new Error('Test between 1 and 30 live balls.');
 const headers = { 'Content-Type': 'application/json' };
 const api = path => fetch(new URL(path, base), { signal: AbortSignal.timeout(15_000) });
 const json = async path => {
@@ -23,6 +25,7 @@ function connect(since) {
   socket.on('upgrade', response => {
     connection.edge = response.headers['cf-ray']?.split('-').at(-1) ?? '';
     connection.network = response.socket.remoteFamily ?? '';
+    connection.relay = response.headers['x-krikbuzz-relay'] ?? '';
   });
   sockets.push(socket);
   const events = [];
@@ -31,8 +34,8 @@ function connect(since) {
   socket.on('message', message => events.push({ ...JSON.parse(message), receivedAt: Date.now() }));
   return Object.assign(connection, {
     events,
-    async waitFor(predicate) {
-      const deadline = Date.now() + 16_000;
+    async waitFor(predicate, timeout = 16_000) {
+      const deadline = Date.now() + timeout;
       while (!events.some(predicate)) {
         if (failure) throw failure;
         if (socket.readyState === WebSocket.CLOSED) throw new Error('Socket closed before expected event');
@@ -52,7 +55,7 @@ try {
   await Promise.all(audience.map(fan => fan.waitFor(event => event.type === 'ready')));
   const readyThrough = Math.max(...audience.map(fan => fan.events.find(event => event.type === 'ready').seq));
   const first = audience[0];
-  await first.waitFor(event => event.type === 'ball' && event.seq >= readyThrough + 3);
+  await first.waitFor(event => event.type === 'ball' && event.seq >= readyThrough + ballCount, 4000 + ballCount * 4000);
   const last = first.events.filter(event => event.type === 'ball').at(-1);
   await Promise.all(audience.map(fan => fan.waitFor(event => event.type === 'ball' && event.seq === last.seq)));
   const ordered = Array.from({ length: last.seq - readyThrough }, (_, index) => readyThrough + index + 1);
@@ -97,7 +100,7 @@ try {
   assert.equal(forbidden.status, 401);
   const routes = {};
   for (const fan of audience) {
-    const route = [fan.network, fan.edge].filter(Boolean).join(' ') || 'unknown';
+    const route = [fan.network, fan.edge, fan.relay].filter(Boolean).join(' ') || 'unknown';
     routes[route] = (routes[route] ?? 0) + 1;
   }
   console.log(JSON.stringify({

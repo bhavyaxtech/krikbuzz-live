@@ -4,6 +4,7 @@ import { createMatchServer } from './match-service.js';
 import { makeGemini } from './ai.js';
 import { initializeStore, matchState, readBall } from './store.js';
 import { parseCursor } from './cursor.js';
+export { SingaporeRelay } from './singapore-relay.js';
 
 const id = 'demo';
 const interval = 2900;
@@ -119,6 +120,16 @@ export class MatchRoom extends DurableObject {
     }
   }
 
+  currentSequence() {
+    return this.latestSeq;
+  }
+
+  relayReplayPage(since, through) {
+    return this.db.prepare('SELECT seq, payload, ai_line FROM balls WHERE match_id = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?')
+      .all(id, since, through, replayBatch)
+      .map(row => [row.seq, this.replayFrames.get(row.seq) ?? JSON.stringify(readBall(row))]);
+  }
+
   async fetch(request) {
     if (await this.ctx.storage.getAlarm() === null) await this.ctx.storage.setAlarm(Date.now() + interval);
     const url = new URL(request.url);
@@ -166,11 +177,20 @@ export class MatchRoom extends DurableObject {
 }
 
 export default {
-  fetch(request, env) {
-    const { pathname } = new URL(request.url);
-    if (pathname === '/ws' || pathname.startsWith('/api/')) {
-      return env.MATCH.getByName(id).fetch(request);
+  async fetch(request, env) {
+    const { hostname, pathname } = new URL(request.url);
+    if (pathname !== '/ws' && !pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
+    const useRelay = request.cf?.colo === 'SIN' && env.SINGAPORE_RELAY === 'true'
+      || hostname === '127.0.0.1' && env.SINGAPORE_RELAY === 'local';
+    if (pathname === '/ws' && useRelay && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      try {
+        const relay = env.SINGAPORE.get(env.SINGAPORE.idFromName(id), { locationHint: 'apac-se' });
+        const response = await relay.fetch(request);
+        if (response.status < 500) return response;
+      } catch {
+        // The origin remains available if the regional relay cannot accept a new socket.
+      }
     }
-    return env.ASSETS.fetch(request);
+    return env.MATCH.getByName(id).fetch(request);
   },
 };
