@@ -3,7 +3,7 @@ import { createMatchServer } from './server.js';
 
 const { env } = process;
 const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-const port = Number(env.PORT || 3000);
+const port = Number(env.PORT || env.SERVER_PORT || 3000);
 const interval = Number(env.BALL_INTERVAL_MS || 2800);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('Invalid PORT');
 if (!Number.isInteger(interval) || interval < 250 || interval > 3000) throw new Error('BALL_INTERVAL_MS must be between 250 and 3000');
