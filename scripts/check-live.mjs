@@ -3,6 +3,8 @@ import WebSocket from 'ws';
 
 const base = new URL(process.argv[2]);
 if (!['http:', 'https:'].includes(base.protocol)) throw new Error('Use an HTTP or HTTPS app URL.');
+const family = Number(process.argv[3] ?? 0);
+if (![0, 4, 6].includes(family)) throw new Error('Use 0 for the default route, 4 for IPv4, or 6 for IPv6.');
 const headers = { 'Content-Type': 'application/json' };
 const api = path => fetch(new URL(path, base), { signal: AbortSignal.timeout(15_000) });
 const json = async path => {
@@ -16,14 +18,19 @@ function connect(since) {
   const url = new URL('/ws', base);
   url.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
   url.search = new URLSearchParams({ matchId: 'demo', since });
-  const socket = new WebSocket(url, { origin: base.origin, handshakeTimeout: 8000, perMessageDeflate: false });
+  const socket = new WebSocket(url, { origin: base.origin, handshakeTimeout: 8000, perMessageDeflate: false, family });
+  const connection = { socket, edge: '', network: '' };
+  socket.on('upgrade', response => {
+    connection.edge = response.headers['cf-ray']?.split('-').at(-1) ?? '';
+    connection.network = response.socket.remoteFamily ?? '';
+  });
   sockets.push(socket);
   const events = [];
   let failure;
   socket.on('error', error => { failure = error; });
   socket.on('message', message => events.push({ ...JSON.parse(message), receivedAt: Date.now() }));
-  return {
-    socket, events,
+  return Object.assign(connection, {
+    events,
     async waitFor(predicate) {
       const deadline = Date.now() + 16_000;
       while (!events.some(predicate)) {
@@ -33,7 +40,7 @@ function connect(since) {
         await new Promise(resolve => setTimeout(resolve, 30));
       }
     },
-  };
+  });
 }
 
 try {
@@ -48,6 +55,14 @@ try {
   await first.waitFor(event => event.type === 'ball' && event.seq >= readyThrough + 3);
   const last = first.events.filter(event => event.type === 'ball').at(-1);
   await Promise.all(audience.map(fan => fan.waitFor(event => event.type === 'ball' && event.seq === last.seq)));
+  const ordered = Array.from({ length: last.seq - readyThrough }, (_, index) => readyThrough + index + 1);
+  for (const fan of audience) {
+    assert.deepEqual(
+      fan.events.filter(event => event.type === 'ball' && event.seq > readyThrough && event.seq <= last.seq).map(event => event.seq),
+      ordered,
+      'Every fan must receive the same delivery sequence once and in order',
+    );
+  }
   const deliveries = [];
   for (let seq = readyThrough + 1; seq <= last.seq; seq += 1) {
     const received = audience.map(fan => fan.events.find(event => event.type === 'ball' && event.seq === seq));
@@ -80,7 +95,17 @@ try {
   assert.match((await answer.json()).answer, /\d+\/\d+ after \d+\.\d+ overs/);
   const forbidden = await fetch(new URL('/api/matches/demo/simulate', base), { method: 'POST', headers, body: '{}' });
   assert.equal(forbidden.status, 401);
-  console.log(JSON.stringify({ clients: audience.length, liveBallsPerClient: last.seq - readyThrough, maxDeliveryMs: Math.max(...deliveries.map(ball => ball.lastArrival)), maxArrivalSpreadMs: Math.max(...deliveries.map(ball => ball.spread)), replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true }));
+  const routes = {};
+  for (const fan of audience) {
+    const route = [fan.network, fan.edge].filter(Boolean).join(' ') || 'unknown';
+    routes[route] = (routes[route] ?? 0) + 1;
+  }
+  console.log(JSON.stringify({
+    clients: audience.length, liveBallsPerClient: last.seq - readyThrough,
+    maxDeliveryMs: Math.max(...deliveries.map(ball => ball.lastArrival)),
+    maxArrivalSpreadMs: Math.max(...deliveries.map(ball => ball.spread)),
+    routes, replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true,
+  }));
   assert.ok(deliveries.every(ball => ball.lastArrival <= 1000), 'Every live ball must reach all clients within one second of creation');
 } finally {
   for (const socket of sockets) socket.terminate();

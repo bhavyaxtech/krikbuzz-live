@@ -7,6 +7,8 @@ import { parseCursor } from './cursor.js';
 
 const id = 'demo';
 const interval = 2900;
+const replayBatch = 64;
+const replayCacheSize = 256;
 
 function edgeDatabase(storage) {
   const sql = storage.sql;
@@ -34,8 +36,13 @@ export class MatchRoom extends DurableObject {
     this.db = edgeDatabase(ctx.storage);
     this.nextCleanup = Date.now() + 60_000;
     this.nextCommentary = 0;
-    const lastBall = this.db.prepare('SELECT payload FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id);
-    this.lastBallAt = lastBall ? readBall(lastBall).timestamp : 0;
+    this.readySockets = new Set(ctx.getWebSockets(id).filter(socket => socket.deserializeAttachment()?.ready));
+    this.replayFrames = new Map();
+    this.readReplay = this.db.prepare('SELECT seq, payload, ai_line FROM balls WHERE match_id = ? AND seq > ? ORDER BY seq LIMIT ?');
+    const row = this.db.prepare('SELECT payload FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id);
+    const lastBall = row && readBall(row);
+    this.lastBallAt = lastBall?.timestamp ?? 0;
+    this.latestSeq = lastBall?.seq ?? 0;
     this.ctx.blockConcurrencyWhile(async () => {
       const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
       const generate = makeGemini(env.GEMINI_API_KEY, model);
@@ -47,40 +54,65 @@ export class MatchRoom extends DurableObject {
         hubFactory: () => ({ broadcast: (matchId, event) => this.broadcast(matchId, event) }),
         backgroundTask: promise => ctx.waitUntil(promise),
       });
+      this.latestSeq = matchState(this.db, id).seq;
       this.handleAPI = httpServerHandler(this.match.server).fetch;
     });
   }
 
+  cacheFrame(seq, message) {
+    if (seq <= this.latestSeq - replayCacheSize) return;
+    this.replayFrames.set(seq, message);
+    if (this.replayFrames.size > replayCacheSize) this.replayFrames.delete(this.replayFrames.keys().next().value);
+  }
+
   broadcast(matchId, event) {
+    if (matchId !== id) return;
     const message = JSON.stringify(event);
-    for (const socket of this.ctx.getWebSockets(matchId)) {
-      if (socket.readyState !== 1 || !socket.deserializeAttachment()?.ready) continue;
+    if (event.type === 'ball') {
+      this.latestSeq = event.seq;
+      this.cacheFrame(event.seq, message);
+    } else if (event.type === 'commentary') {
+      this.replayFrames.delete(event.seq);
+    }
+    for (const socket of this.readySockets) {
+      if (socket.readyState !== 1) {
+        this.readySockets.delete(socket);
+        continue;
+      }
       try {
         if (socket.bufferedAmount > 1024 * 1024) socket.close(1013, 'Reconnect to replay');
         else socket.send(message);
       } catch {
-        // A disconnected client will resume from its last received sequence.
+        this.readySockets.delete(socket);
       }
     }
   }
 
   async replay(socket, since) {
-    const query = this.db.prepare('SELECT payload, ai_line FROM balls WHERE match_id = ? AND seq > ? ORDER BY seq LIMIT 128');
     let last = since;
     try {
       while (socket.readyState === 1) {
-        const rows = query.all(id, last);
-        if (!rows.length) {
+        if (last === this.latestSeq) {
           socket.serializeAttachment({ ready: true });
           socket.send(JSON.stringify({ type: 'ready', seq: last }));
+          this.readySockets.add(socket);
+          return;
+        }
+        const rows = this.readReplay.all(id, last, replayBatch);
+        if (!rows.length) {
+          socket.close(1011, 'Replay cursor unavailable');
           return;
         }
         for (const row of rows) {
-          const ball = readBall(row);
-          socket.send(JSON.stringify(ball));
-          last = ball.seq;
+          let message = this.replayFrames.get(row.seq);
+          if (message === undefined) {
+            message = JSON.stringify(readBall(row));
+            this.cacheFrame(row.seq, message);
+          }
+          socket.send(message);
+          last = row.seq;
         }
-        await new Promise(resolve => setTimeout(resolve, 0));
+        if (last !== this.latestSeq) await new Promise(resolve => setTimeout(resolve, 0));
       }
     } catch {
       if (socket.readyState === 1) socket.close(1011, 'Reconnect to replay');
@@ -95,7 +127,7 @@ export class MatchRoom extends DurableObject {
     const origin = request.headers.get('Origin');
     if (origin && origin !== url.origin) return new Response('Invalid origin', { status: 403 });
     const since = parseCursor(url.searchParams.get('since'));
-    if (url.searchParams.get('matchId') !== id || since === null || since > matchState(this.db, id).seq) {
+    if (url.searchParams.get('matchId') !== id || since === null || since > this.latestSeq) {
       return new Response('Invalid match or cursor', { status: 400 });
     }
     if (this.ctx.getWebSockets(id).length >= 2000) return new Response('Room is at capacity', { status: 503 });
@@ -118,6 +150,14 @@ export class MatchRoom extends DurableObject {
       this.nextCommentary = now + 6000;
       this.match.updateCommentary();
     }
+  }
+
+  webSocketClose(socket) {
+    this.readySockets.delete(socket);
+  }
+
+  webSocketError(socket) {
+    this.readySockets.delete(socket);
   }
 
   webSocketMessage(socket) {

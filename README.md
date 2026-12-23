@@ -81,7 +81,7 @@ npx wrangler dev --local --port 8788
 node scripts/check-live.mjs http://127.0.0.1:8788
 ```
 
-The smoke test measures delivery from the server timestamp to the last of 50 clients. Use a machine with a synchronized clock and pass the public URL to reproduce the submission check.
+The smoke test measures delivery from the server timestamp to the last of 50 clients. Use a machine with a synchronized clock and pass the public URL to reproduce the submission check. The output shows which network routes the WebSocket clients used. Add a final `4` or `6` to test a single IP family as a diagnostic.
 
 Deploy to an account that has Workers Free enabled with `npx wrangler deploy`. Open the site or call `/api/health` to start the match alarm. In the Worker dashboard, use **Settings Ã¢â€ â€™ Variables and Secrets Ã¢â€ â€™ Add Ã¢â€ â€™ Secret** for `GEMINI_API_KEY` and optionally the private admin credentials `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Cloudflare uses the quota-saving commentary mode automatically. Keep Gemini billing disabled for the Free Tier.
 
