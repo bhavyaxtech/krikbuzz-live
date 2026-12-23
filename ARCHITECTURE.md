@@ -62,7 +62,7 @@ The relay stores no match data and uses one outbound stream. It closes the strea
 
 The public endpoint defaults to Cloudflare's hibernatable WebSockets to conserve the Free plan compute quota. The smoke test can also compare the opt-in standard WebSocket transport on the same stream. Both modes preserve the sequence cursor and use the same replay code. Standard WebSockets keep the object resident for the duration of the connection, so they are useful for diagnosis and have a less favorable idle compute profile.
 
-The default transport delivered six balls to all 50 clients within 164 ms in a public GitHub-hosted test. The standard transport also passed from a GitHub runner (161 ms) but peaked at 1,952 ms on IPv4 from the local test network. The one-second limit remains sensitive to the network route. Both runs replayed missed balls in order.
+On the release build, the default public link delivered six balls to all 50 clients in at most 111 ms from a GitHub-hosted runner. A separate six-ball run from the local network reached all 50 clients within 1 second on four balls and peaked at 2,800 ms. Both runs delivered every ball exactly once in order and replayed missed balls in sequence. The 1-second target depends on the public route. [GitHub Actions run](https://github.com/bhavyaxtech/krikbuzz-live/actions/runs/51327237668)
 
 ## What changes at 100,000 fans
 
