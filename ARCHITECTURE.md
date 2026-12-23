@@ -136,6 +136,46 @@ Five observed AI-template lines from the public history follow.
 
 Validation tests rejected examples such as “{batter} takes two.” for a single and “{batter} is out LBW.” for an unspecified wicket. Production does not retain rejected model output. One sample showed 25 template-backed deliveries. Some other outcomes still use a previously selected line or a factual fallback while the library fills.
 
+### Phone hotspot retest on 23 December 2026
+
+**Passed in this run.** All 50 clients received all 20 consecutive balls (6894–6913) exactly once and in order. All 1,000 measured arrivals were under one second. The slowest arrival was 907 ms on ball 6894. A reconnecting client also replayed two missed balls in order. Replay events are excluded from the 1,000 live arrivals.
+
+The test used the same public deployment and the default route, with no forced IP family or socket mode. Run it from the repository root with the following command.
+
+```sh
+node scripts/check-live.mjs https://krikbuzz-live.krikbuzz-live.workers.dev/ 0 20
+```
+
+| Cloudflare route | Clients | Slowest arrival |
+| --- | ---: | ---: |
+| IPv4 Singapore (SIN) | 29 | 907 ms |
+| IPv6 Amsterdam (AMS) | 21 | 759 ms |
+
+The estimated clock offset was +81 ms, the minimum clock sample round trip was 284 ms, and the largest first-to-last arrival spread was 754 ms. One-way times are estimates. The preceding hotspot run recorded 999 of 1,000 arrivals under one second, with one at 1,064 ms. The two samples show that delivery times vary even without a deployment change.
+
+| Sequence | First (ms) | p95 (ms) | Last (ms) |
+| --- | ---: | ---: | ---: |
+| 6894 | 153 | 262 | 907 |
+| 6895 | 196 | 245 | 250 |
+| 6896 | 203 | 244 | 244 |
+| 6897 | 414 | 419 | 419 |
+| 6898 | 123 | 241 | 248 |
+| 6899 | 222 | 244 | 251 |
+| 6900 | 123 | 245 | 250 |
+| 6901 | 235 | 246 | 850 |
+| 6902 | 140 | 248 | 252 |
+| 6903 | 146 | 660 | 660 |
+| 6904 | 154 | 243 | 249 |
+| 6905 | 161 | 244 | 250 |
+| 6906 | 167 | 247 | 252 |
+| 6907 | 126 | 243 | 250 |
+| 6908 | 180 | 252 | 270 |
+| 6909 | 188 | 260 | 597 |
+| 6910 | 183 | 246 | 256 |
+| 6911 | 303 | 308 | 308 |
+| 6912 | 208 | 242 | 248 |
+| 6913 | 215 | 244 | 759 |
+
 ## What changes at 100,000 fans
 
 Socket count, memory per connection, outbound bandwidth and reconnect traffic would hit the single process first. A 450-byte event every 2.8 seconds to 100,000 fans is about 16 MB/s of outbound payload before framing, TLS, chat, and replay. Connections with an overflowing send buffer are dropped and recover by replay. This build caps the hub at 2,000 simultaneous connections to bound local resource use.
