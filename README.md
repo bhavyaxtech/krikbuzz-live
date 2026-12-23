@@ -2,7 +2,7 @@
 
 Krikbuzz Live is a mobile-first cricket match centre for the India AI Open Full Stack Developer Build track. The `demo` room continuously simulates five-over games between fictional Mumbai and Bengaluru teams. Guests can follow the score and ask questions. Signed-in fans can predict overs and join the chat.
 
-[Open the live match centre](https://krikbuzz-live.krikbuzz-live.workers.dev/) · [India AI Open problem statement](https://placement.acciojob.com/aiopen/)
+[Open the live match centre](https://krikbuzz-live.krikbuzz-live.workers.dev/) Â· [India AI Open problem statement](https://placement.acciojob.com/aiopen/)
 
 ## Run locally
 
@@ -33,7 +33,7 @@ With no key, the simulator delivers template commentary, supported questions use
 
 For a Free Tier deployment, set `GEMINI_REUSE_CHOICES=true`. The first few delivery patterns are sent to Gemini and their choices are persisted. Later deliveries use the cached model choice with their own batter, bowler and run facts. Innings highlights reuse the preferred ordering and substitute each innings' figures. Chat moderation and open-ended question classification still use live requests and are subject to your project's quotas. Keep billing disabled on the Gemini project to avoid charges.
 
-[Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output) Â· [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
+[Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output) Ã‚Â· [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
 
 ## Feature status
 
@@ -57,15 +57,15 @@ Write requests use JSON. Protected routes require `Authorization: Bearer <token>
 | Method and route | Input and result |
 | --- | --- |
 | `GET /api/health` | `{ "status": "ok" }` |
-| `POST /api/auth/signup` | `{ email, password, name }` â†’ `{ token, user }` |
-| `POST /api/auth/login` | `{ email, password }` â†’ `{ token, user }` |
+| `POST /api/auth/signup` | `{ email, password, name }` Ã¢â€ â€™ `{ token, user }` |
+| `POST /api/auth/login` | `{ email, password }` Ã¢â€ â€™ `{ token, user }` |
 | `GET /api/matches` | `{ matches }`, including the live match `demo` |
 | `GET /api/matches/:id/balls?since=<seq>` | `{ balls }`, sorted by sequence, exclusive of `since` |
 | `WS /ws?matchId=<id>&since=<seq>` | Ordered `{ type: "ball", seq, ... }` messages and separate room events |
 | `POST /api/matches/:id/predictions` | `{ innings, over, bucket }`, where `bucket` is `0-5`, `6-10`, or `11+`. A locked or duplicate pick returns 409. |
 | `GET /api/matches/:id/leaderboard` | `{ leaderboard }`, sorted by points |
-| `POST /api/matches/:id/chat` | `{ text }` â†’ `{ message }`. Blocked content returns 422 and excess attempts return 429. |
-| `POST /api/matches/:id/ask` | `{ question }` â†’ `{ answer }` |
+| `POST /api/matches/:id/chat` | `{ text }` Ã¢â€ â€™ `{ message }`. Blocked content returns 422 and excess attempts return 429. |
+| `POST /api/matches/:id/ask` | `{ question }` Ã¢â€ â€™ `{ answer }` |
 | `POST /api/matches/:id/simulate` | Creates one delivery with an admin token |
 
 The prediction target is exposed as `prediction: { innings, over }` on the match and delivery payloads. It uses a match-wide innings ID and a one-based over. A wide or no-ball can lock voting even though it doesn't advance the legal delivery count.
@@ -81,15 +81,17 @@ npx wrangler dev --local --port 8788
 node scripts/check-live.mjs http://127.0.0.1:8788
 ```
 
-Deploy to an account that has Workers Free enabled with `npx wrangler deploy`. Open the site or call `/api/health` to start the match alarm. In the Worker dashboard, use **Settings â†’ Variables and Secrets â†’ Add â†’ Secret** for `GEMINI_API_KEY` and optionally the private admin credentials `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Cloudflare uses the quota-saving commentary mode automatically. Keep Gemini billing disabled for the Free Tier.
+The smoke test measures delivery from the server timestamp to the last of 50 clients. Use a machine with a synchronized clock and pass the public URL to reproduce the submission check.
 
-[Cloudflare Durable Objects pricing and limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) Â· [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+Deploy to an account that has Workers Free enabled with `npx wrangler deploy`. Open the site or call `/api/health` to start the match alarm. In the Worker dashboard, use **Settings Ã¢â€ â€™ Variables and Secrets Ã¢â€ â€™ Add Ã¢â€ â€™ Secret** for `GEMINI_API_KEY` and optionally the private admin credentials `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Cloudflare uses the quota-saving commentary mode automatically. Keep Gemini billing disabled for the Free Tier.
+
+[Cloudflare Durable Objects pricing and limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) Ã‚Â· [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 ### Other Node hosts
 
 Run the included Dockerfile on one always-on service with WebSocket support and persistent storage. The container listens on port 3000 unless the host supplies `PORT`. Mount a persistent volume at `/data` that is writable by the container's `node` user (UID 1000). For Render, the included `render.yaml` uses its Node runtime in Singapore with the 0.5 vCPU, 512 MB plan and a 3 GB persistent disk. The Render service stores its database under `/var/data`. The simulator writes roughly 31,000 deliveries a day at the default interval, so check disk usage during the demo. Configure the secret values in the host dashboard.
 
-[Render WebSockets](https://render.com/docs/websocket) Â· [Render persistent disks](https://render.com/docs/disks)
+[Render WebSockets](https://render.com/docs/websocket) Ã‚Â· [Render persistent disks](https://render.com/docs/disks)
 
 Verify the public deployment in a fresh browser session. Check that successive balls arrive, then interrupt and reconnect, make a prediction, send a chat message, and ask for the current scorer. Run the local suite before changes to the deployment.
 

@@ -48,15 +48,18 @@ try {
   await first.waitFor(event => event.type === 'ball' && event.seq >= readyThrough + 3);
   const last = first.events.filter(event => event.type === 'ball').at(-1);
   await Promise.all(audience.map(fan => fan.waitFor(event => event.type === 'ball' && event.seq === last.seq)));
-  const spreads = [];
+  const deliveries = [];
   for (let seq = readyThrough + 1; seq <= last.seq; seq += 1) {
-    const receptionTimes = audience.map(fan => fan.events.find(event => event.type === 'ball' && event.seq === seq)?.receivedAt);
-    assert.ok(receptionTimes.every(Number.isFinite), 'Every fan must get every new ball');
-    const spread = Math.max(...receptionTimes) - Math.min(...receptionTimes);
-    spreads.push({ seq, spread });
-    const sorted = receptionTimes.sort((a, b) => a - b);
-    const p95 = sorted[Math.floor((sorted.length - 1) * 0.95)] - sorted[0];
-    console.log('Ball ' + seq + ': ' + spread + ' ms arrival spread, ' + p95 + ' ms to reach 95%');
+    const received = audience.map(fan => fan.events.find(event => event.type === 'ball' && event.seq === seq));
+    assert.ok(received.every(Boolean), 'Every fan must get every new ball');
+    assert.ok(received.every(ball => ball.timestamp === received[0].timestamp), 'Ball timestamps must be consistent');
+    const latencies = received.map(ball => ball.receivedAt - ball.timestamp).sort((a, b) => a - b);
+    assert.ok(latencies[0] >= 0, 'Synchronize the test and server clocks before comparing delivery times');
+    const lastArrival = latencies.at(-1);
+    const spread = lastArrival - latencies[0];
+    deliveries.push({ seq, lastArrival, spread });
+    const p95 = latencies[Math.ceil(latencies.length * 0.95) - 1];
+    console.log(`Ball ${seq}: ${lastArrival} ms to reach all clients, ${p95} ms p95, ${spread} ms arrival spread`);
   }
 
   first.socket.close();
@@ -77,8 +80,8 @@ try {
   assert.match((await answer.json()).answer, /\d+\/\d+ after \d+\.\d+ overs/);
   const forbidden = await fetch(new URL('/api/matches/demo/simulate', base), { method: 'POST', headers, body: '{}' });
   assert.equal(forbidden.status, 401);
-  console.log(JSON.stringify({ clients: audience.length, liveBallsPerClient: last.seq - readyThrough, maxArrivalSpreadMs: Math.max(...spreads.map(ball => ball.spread)), replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true }));
-  assert.ok(spreads.every(ball => ball.spread < 1000), 'Every live ball must reach all clients within a one-second arrival window');
+  console.log(JSON.stringify({ clients: audience.length, liveBallsPerClient: last.seq - readyThrough, maxDeliveryMs: Math.max(...deliveries.map(ball => ball.lastArrival)), maxArrivalSpreadMs: Math.max(...deliveries.map(ball => ball.spread)), replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true }));
+  assert.ok(deliveries.every(ball => ball.lastArrival <= 1000), 'Every live ball must reach all clients within one second of creation');
 } finally {
   for (const socket of sockets) socket.terminate();
 }
