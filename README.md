@@ -29,11 +29,11 @@ If the configured admin password changes, startup rehashes it and revokes that a
 
 The Cloudflare deployment uses the Workers AI binding with Llama 3.3 70B by default. This runs within the Workers Free daily allocation and requires no separate API key. A `GEMINI_API_KEY` secret selects Gemini instead. The standalone Node server uses Gemini when configured.
 
-Set `GEMINI_API_KEY` in the ignored `.env` file or your host's environment settings. Set `GEMINI_MODEL` to a model with structured output available to the key. The default is `gemini-3.5-flash-lite`. With a key, the server uses Gemini to select delivery commentary, classify open-ended questions, moderate chat, and rank innings highlights. Monitor the provider quota when leaving the demo running. The commentary worker checks for pending deliveries every six seconds and backs off after rejected calls.
+Set `GEMINI_API_KEY` in the local ignored environment or host secrets only if using Gemini. The server also uses the model for moderation, intent verification and ranking highlights.
 
 On standalone Node with no key, the simulator delivers template commentary, supported questions use the built-in intents, chat uses the local abuse filter, and innings highlights are disabled. When a model is configured, chat rejects model outages with HTTP 503 so unreviewed messages stay out of the room.
 
-For a Free Tier deployment, set `GEMINI_REUSE_CHOICES=true`. The first few delivery patterns are sent to Gemini and their choices are persisted. Later deliveries use the cached model choice with their own batter, bowler and run facts. Innings highlights reuse the preferred ordering and substitute each innings' figures. Chat moderation and open-ended question classification still use live requests and are subject to your project's quotas. Keep billing disabled on the Gemini project to avoid charges.
+The commentary library asks for five templates for one outcome at most once every 20 minutes. Validated templates use real player names at delivery time and never invent shot details. The server falls back to a previously saved style or a factual rules-based line. Quota exhaustion can affect moderation and model-assisted questions.
 
 [Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output) · [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
 
@@ -46,7 +46,7 @@ For a Free Tier deployment, set `GEMINI_REUSE_CHOICES=true`. The first few deliv
 | M3 WebSockets | Ordered catch-up and fan-out. The local suite checks 50 simultaneous clients and crosses replay page boundaries while balls arrive. |
 | M4 Predictions | One pick per fan and over. Exact picks score 10, adjacent picks score 3. Predictions for overs that never start are void. The leaderboard updates on each completed over. |
 | M5 Chat | WebSocket delivery and a persisted sliding window of 5 attempts per 10 seconds. A local abuse filter runs before model moderation. |
-| M6 Match AI | Draft commentary is available with the ball. Structured model selections update the feed asynchronously. On the free deployment, model choices are reused for equivalent delivery patterns and ship with the ball once saved. Answers come from recorded balls and server-calculated stats. |
+| M6 Match AI | AI-written templates are reused with current ball facts. Lines carry a source label and are saved for replay. All numerical answers are derived from the current game. |
 | M7 Product quality | Responsive UI, score reconnect state, recent deliveries, authentication dialogs, and keyboard-accessible forms. |
 | G1 Redis fan-out | Single Node instance in this build. |
 | G2 Innings summary | Three grounded highlights, ordered by the configured model. Covered with a mock provider. |

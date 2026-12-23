@@ -1,3 +1,4 @@
+import { commentaryLibrary } from './templates.js';
 import { replayPage } from './replay.js';
 import { createServer } from 'node:http';
 import express from 'express';
@@ -38,7 +39,18 @@ export async function createMatchServer({
   const hub = hubFactory(server, db);
   const pending = new Set();
   const limits = new Map();
-  const commentate = savedCommentary(db, generate && aiChoiceScope);
+  const fallback = savedCommentary(db, generate && aiChoiceScope);
+  const library = commentaryLibrary(db, generate);
+  const commentate = ball => {
+    const text = library.line(ball);
+    if (text) {
+      ball.commentarySource = 'ai-template';
+      return text;
+    }
+    const prior = fallback(ball);
+    ball.commentarySource = prior ? 'ai-choice' : 'rules';
+    return prior;
+  };
   let closing = false;
   let commentaryRunning = false;
   let retryAt = 0;
@@ -230,7 +242,10 @@ export async function createMatchServer({
     commentaryRunning = true;
     return job(async () => {
       try {
-        for (const event of await enrichCommentary(db, demoId, generate, aiChoiceScope)) hub.broadcast(demoId, event);
+        await library.refresh();
+        if (aiChoiceScope) {
+          for (const event of await enrichCommentary(db, demoId, null, aiChoiceScope)) hub.broadcast(demoId, event);
+        }
       } catch (error) {
         retryAt = Date.now() + 30_000;
         throw error;

@@ -76,17 +76,15 @@ function alternatives(ball) {
 
 const patternOf = ball => [ball.kind, ball.batRuns, ball.seq % 3].join(':');
 
+const choiceCaches = new WeakMap();
+
 export function savedCommentary(db, scope) {
   if (!scope) return () => null;
-  const read = db.prepare('SELECT choice FROM ai_choices WHERE scope = ? AND name = ?');
-  const known = new Map();
+  const known = new Map(db.prepare('SELECT name, choice FROM ai_choices WHERE scope = ?').all(scope).map(row => [row.name, JSON.parse(row.choice)]));
+  choiceCaches.set(db, { scope, known });
   return ball => {
     const name = patternOf(ball);
-    if (!known.has(name)) {
-      const row = read.get(scope, name);
-      if (!row) return null;
-      known.set(name, JSON.parse(row.choice));
-    }
+    if (!known.has(name) || (ball.kind === 'no-ball' && ball.score.complete)) return null;
     return alternatives(ball)[known.get(name)];
   };
 }
@@ -123,12 +121,14 @@ export async function enrichCommentary(db, id, generate, scope) {
       .all(scope).map(row => [row.name, JSON.parse(row.choice)]));
     const examples = new Map();
     for (const entry of entries) if (!found.has(entry.name)) examples.set(entry.name, entry);
-    if (examples.size) {
+    if (examples.size && generate) {
       const selected = await chooseLines(generate, [...examples.values()]);
       const insert = db.prepare('INSERT OR IGNORE INTO ai_choices VALUES (?, ?, ?)');
       [...examples.keys()].forEach((name, index) => {
         insert.run(scope, name, JSON.stringify(selected[index]));
         found.set(name, selected[index]);
+        const cache = choiceCaches.get(db);
+        if (cache?.scope === scope) cache.known.set(name, selected[index]);
       });
     }
     choices = entries.map(entry => found.get(entry.name));
@@ -136,12 +136,13 @@ export async function enrichCommentary(db, id, generate, scope) {
     choices = await chooseLines(generate, entries);
   }
   const updates = transaction(db, () => entries.map(({ seq, options }, index) => {
+    if (choices[index] === undefined) return null;
     const commentary = options[choices[index]];
     db.prepare('UPDATE balls SET ai_line = ? WHERE match_id = ? AND seq = ?').run(commentary, id, seq);
     return { type: 'commentary', seq, commentary, ai: true };
   }));
   if (db.edge) db.commentaryThrough = rows.length === limit ? rows.at(-1).seq : latest;
-  return updates;
+  return updates.filter(Boolean);
 }
 
 export async function summarizeInnings(db, id, ball, generate, scope) {
