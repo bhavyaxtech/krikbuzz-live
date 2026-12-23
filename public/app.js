@@ -194,7 +194,7 @@ function addMessages(messages) {
   state.messages = [...byId.values()].sort((a, b) => a.id - b.id).slice(-50);
   const list = $('#chat-list');
   const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 50;
-  list.replaceChildren(...(state.messages.length ? state.messages.map(message => {
+  $('#chat-items').replaceChildren(...(state.messages.length ? state.messages.map(message => {
     const li = element('li');
     const time = element('time', '', dateformat.format(message.timestamp));
     time.dateTime = new Date(message.timestamp).toISOString();

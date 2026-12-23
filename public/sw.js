@@ -1,4 +1,4 @@
-const cacheName = 'krikbuzz-v2';
+const cacheName = 'krikbuzz-v3';
 const snapshotPath = '/api/matches/demo/snapshot';
 const shell = ['/', '/style.css', '/app.js', '/stadium.webp', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 
