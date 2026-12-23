@@ -7,7 +7,7 @@ services:
     disk:
       name: krikbuzz-data
       mountPath: /data
-      sizeGB: 1
+      sizeGB: 3
     envVars:
       - key: TRUST_PROXY
         value: "1"
