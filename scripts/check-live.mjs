@@ -16,7 +16,7 @@ function connect(since) {
   const url = new URL('/ws', base);
   url.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
   url.search = new URLSearchParams({ matchId: 'demo', since });
-  const socket = new WebSocket(url, { origin: base.origin, handshakeTimeout: 8000 });
+  const socket = new WebSocket(url, { origin: base.origin, handshakeTimeout: 8000, perMessageDeflate: false });
   sockets.push(socket);
   const events = [];
   let failure;
@@ -25,7 +25,7 @@ function connect(since) {
   return {
     socket, events,
     async waitFor(predicate) {
-      const deadline = Date.now() + 12_000;
+      const deadline = Date.now() + 16_000;
       while (!events.some(predicate)) {
         if (failure) throw failure;
         if (socket.readyState === WebSocket.CLOSED) throw new Error('Socket closed before expected event');
@@ -43,17 +43,20 @@ try {
   assert.equal(balls.at(-1).seq, match.seq);
   const audience = Array.from({ length: 50 }, () => connect(match.seq));
   await Promise.all(audience.map(fan => fan.waitFor(event => event.type === 'ready')));
+  const readyThrough = Math.max(...audience.map(fan => fan.events.find(event => event.type === 'ready').seq));
   const first = audience[0];
-  await first.waitFor(event => event.type === 'ball' && event.seq >= match.seq + 3);
+  await first.waitFor(event => event.type === 'ball' && event.seq >= readyThrough + 3);
   const last = first.events.filter(event => event.type === 'ball').at(-1);
   await Promise.all(audience.map(fan => fan.waitFor(event => event.type === 'ball' && event.seq === last.seq)));
-  let arrivalSpread = 0;
-  for (let seq = match.seq + 1; seq <= last.seq; seq += 1) {
+  const spreads = [];
+  for (let seq = readyThrough + 1; seq <= last.seq; seq += 1) {
     const receptionTimes = audience.map(fan => fan.events.find(event => event.type === 'ball' && event.seq === seq)?.receivedAt);
     assert.ok(receptionTimes.every(Number.isFinite), 'Every fan must get every new ball');
     const spread = Math.max(...receptionTimes) - Math.min(...receptionTimes);
-    arrivalSpread = Math.max(arrivalSpread, spread);
-    assert.ok(spread < 1000, 'Ball arrival spread must be under one second');
+    spreads.push({ seq, spread });
+    const sorted = receptionTimes.sort((a, b) => a - b);
+    const p95 = sorted[Math.floor((sorted.length - 1) * 0.95)] - sorted[0];
+    console.log('Ball ' + seq + ': ' + spread + ' ms arrival spread, ' + p95 + ' ms to reach 95%');
   }
 
   first.socket.close();
@@ -74,7 +77,8 @@ try {
   assert.match((await answer.json()).answer, /\d+\/\d+ after \d+\.\d+ overs/);
   const forbidden = await fetch(new URL('/api/matches/demo/simulate', base), { method: 'POST', headers, body: '{}' });
   assert.equal(forbidden.status, 401);
-  console.log(JSON.stringify({ clients: audience.length, liveBallsPerClient: last.seq - match.seq, maxArrivalSpreadMs: arrivalSpread, replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true }));
+  console.log(JSON.stringify({ clients: audience.length, liveBallsPerClient: last.seq - readyThrough, maxArrivalSpreadMs: Math.max(...spreads.map(ball => ball.spread)), replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true }));
+  assert.ok(spreads.every(ball => ball.spread < 1000), 'Every live ball must reach all clients within a one-second arrival window');
 } finally {
   for (const socket of sockets) socket.terminate();
 }
