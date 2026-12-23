@@ -7,6 +7,8 @@ const family = Number(process.argv[3] ?? 0);
 if (![0, 4, 6].includes(family)) throw new Error('Use 0 for the default route, 4 for IPv4, or 6 for IPv6.');
 const ballCount = Number(process.argv[4] ?? 3);
 if (!Number.isInteger(ballCount) || ballCount < 1 || ballCount > 30) throw new Error('Test between 1 and 30 live balls.');
+const socketMode = process.argv[5] ?? 'default';
+if (!['default', 'standard', 'hibernation', 'mixed'].includes(socketMode)) throw new Error('Invalid socket test mode.');
 const headers = { 'Content-Type': 'application/json' };
 const api = path => fetch(new URL(path, base), { signal: AbortSignal.timeout(15_000) });
 const json = async path => {
@@ -16,16 +18,18 @@ const json = async path => {
 };
 const sockets = [];
 
-function connect(since) {
+function connect(since, mode = socketMode) {
   const url = new URL('/ws', base);
   url.protocol = base.protocol === 'https:' ? 'wss:' : 'ws:';
   url.search = new URLSearchParams({ matchId: 'demo', since });
+  if (mode !== 'default') url.searchParams.set('socket', mode);
   const socket = new WebSocket(url, { origin: base.origin, handshakeTimeout: 8000, perMessageDeflate: false, family });
   const connection = { socket, edge: '', network: '' };
   socket.on('upgrade', response => {
     connection.edge = response.headers['cf-ray']?.split('-').at(-1) ?? '';
     connection.network = response.socket.remoteFamily ?? '';
     connection.relay = response.headers['x-krikbuzz-relay'] ?? '';
+    connection.mode = response.headers['x-krikbuzz-socket'] ?? 'unknown';
   });
   sockets.push(socket);
   const events = [];
@@ -51,7 +55,9 @@ try {
   assert.deepEqual(await json('/api/health'), { status: 'ok' });
   const { match, balls } = await json('/api/matches/demo/snapshot');
   assert.equal(balls.at(-1).seq, match.seq);
-  const audience = Array.from({ length: 50 }, () => connect(match.seq));
+  const audience = Array.from({ length: 50 }, (_, index) => connect(
+    match.seq, socketMode === 'mixed' ? ['hibernation', 'standard'][index % 2] : socketMode,
+  ));
   await Promise.all(audience.map(fan => fan.waitFor(event => event.type === 'ready')));
   const readyThrough = Math.max(...audience.map(fan => fan.events.find(event => event.type === 'ready').seq));
   const first = audience[0];
@@ -67,12 +73,17 @@ try {
     );
   }
   const deliveries = [];
+  const maxByMode = {};
   for (let seq = readyThrough + 1; seq <= last.seq; seq += 1) {
     const received = audience.map(fan => fan.events.find(event => event.type === 'ball' && event.seq === seq));
     assert.ok(received.every(Boolean), 'Every fan must get every new ball');
     assert.ok(received.every(ball => ball.timestamp === received[0].timestamp), 'Ball timestamps must be consistent');
     const latencies = received.map(ball => ball.receivedAt - ball.timestamp).sort((a, b) => a - b);
     assert.ok(latencies[0] >= 0, 'Synchronize the test and server clocks before comparing delivery times');
+    for (const [index, ball] of received.entries()) {
+      const mode = audience[index].mode;
+      maxByMode[mode] = Math.max(maxByMode[mode] ?? 0, ball.receivedAt - ball.timestamp);
+    }
     const lastArrival = latencies.at(-1);
     const spread = lastArrival - latencies[0];
     deliveries.push({ seq, lastArrival, spread });
@@ -83,7 +94,7 @@ try {
   first.socket.close();
   const since = last.seq;
   await audience[1].waitFor(event => event.type === 'ball' && event.seq === since + 2);
-  const returning = connect(since);
+  const returning = connect(since, socketMode === 'mixed' ? first.mode : socketMode);
   await returning.waitFor(event => event.type === 'ready');
   const replay = returning.events.slice(0, returning.events.findIndex(event => event.type === 'ready'));
   assert.ok(replay.length >= 2);
@@ -100,14 +111,14 @@ try {
   assert.equal(forbidden.status, 401);
   const routes = {};
   for (const fan of audience) {
-    const route = [fan.network, fan.edge, fan.relay].filter(Boolean).join(' ') || 'unknown';
+    const route = [fan.network, fan.edge, fan.relay, fan.mode].filter(Boolean).join(' ') || 'unknown';
     routes[route] = (routes[route] ?? 0) + 1;
   }
   console.log(JSON.stringify({
     clients: audience.length, liveBallsPerClient: last.seq - readyThrough,
     maxDeliveryMs: Math.max(...deliveries.map(ball => ball.lastArrival)),
     maxArrivalSpreadMs: Math.max(...deliveries.map(ball => ball.spread)),
-    routes, replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true,
+    routes, maxByMode, replayed: replay.length, scoreAnswer: true, adminRequiresAuth: true,
   }));
   assert.ok(deliveries.every(ball => ball.lastArrival <= 1000), 'Every live ball must reach all clients within one second of creation');
 } finally {

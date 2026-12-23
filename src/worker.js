@@ -39,6 +39,8 @@ export class MatchRoom extends DurableObject {
     this.nextCommentary = 0;
     this.readySockets = new Set(ctx.getWebSockets(id).filter(socket => socket.deserializeAttachment()?.ready));
     this.replayFrames = new Map();
+    this.standardSockets = new Set();
+    this.defaultSocketMode = env.LIVE_SOCKET_MODE === 'standard' ? 'standard' : 'hibernation';
     this.readReplay = this.db.prepare('SELECT seq, payload, ai_line FROM balls WHERE match_id = ? AND seq > ? ORDER BY seq LIMIT ?');
     const row = this.db.prepare('SELECT payload FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id);
     const lastBall = row && readBall(row);
@@ -89,12 +91,12 @@ export class MatchRoom extends DurableObject {
     }
   }
 
-  async replay(socket, since) {
+  async replay(socket, since, mode) {
     let last = since;
     try {
       while (socket.readyState === 1) {
         if (last === this.latestSeq) {
-          socket.serializeAttachment({ ready: true });
+          if (mode === 'hibernation') socket.serializeAttachment({ ready: true });
           socket.send(JSON.stringify({ type: 'ready', seq: last }));
           this.readySockets.add(socket);
           return;
@@ -141,12 +143,28 @@ export class MatchRoom extends DurableObject {
     if (url.searchParams.get('matchId') !== id || since === null || since > this.latestSeq) {
       return new Response('Invalid match or cursor', { status: 400 });
     }
-    if (this.ctx.getWebSockets(id).length >= 2000) return new Response('Room is at capacity', { status: 503 });
+    if (this.ctx.getWebSockets(id).length + this.standardSockets.size >= 2000) {
+      return new Response('Room is at capacity', { status: 503 });
+    }
+    const mode = url.searchParams.get('socket') ?? this.defaultSocketMode;
+    if (mode !== 'standard' && mode !== 'hibernation') return new Response('Invalid socket mode', { status: 400 });
     const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server, [id]);
-    server.serializeAttachment({ ready: false });
-    this.ctx.waitUntil(this.replay(server, since));
-    return new Response(null, { status: 101, webSocket: client });
+    if (mode === 'standard') {
+      server.accept();
+      this.standardSockets.add(server);
+      const cleanup = () => {
+        this.standardSockets.delete(server);
+        this.readySockets.delete(server);
+      };
+      server.addEventListener('close', cleanup);
+      server.addEventListener('error', cleanup);
+      server.addEventListener('message', () => server.close(1008, 'This channel only sends match events'));
+    } else {
+      this.ctx.acceptWebSocket(server, [id]);
+      server.serializeAttachment({ ready: false });
+    }
+    this.ctx.waitUntil(this.replay(server, since, mode));
+    return new Response(null, { status: 101, webSocket: client, headers: { 'X-Krikbuzz-Socket': mode } });
   }
 
   async alarm() {
@@ -165,6 +183,7 @@ export class MatchRoom extends DurableObject {
 
   webSocketClose(socket) {
     this.readySockets.delete(socket);
+    if (socket.readyState === 2) socket.close(1000, 'Connection closed');
   }
 
   webSocketError(socket) {

@@ -1,0 +1,36 @@
+name: Live WebSocket check
+
+on:
+  workflow_dispatch:
+    inputs:
+      socket_mode:
+        description: WebSocket mode to test over the public default network route
+        type: choice
+        default: default
+        options:
+          - default
+          - mixed
+          - standard
+          - hibernation
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-websocket-check
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22'
+      - run: npm ci --omit=dev --ignore-scripts
+      - name: Measure 50 clients on the public link
+        env:
+          SOCKET_MODE: ${{ inputs.socket_mode }}
+        run: node scripts/check-live.mjs https://krikbuzz-live.krikbuzz-live.workers.dev 0 6 "$SOCKET_MODE"
