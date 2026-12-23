@@ -4,6 +4,12 @@ Krikbuzz shares cricket logic, Express API routes, SQL queries and the static cl
 
 ```mermaid
 flowchart LR
+  Browser <-->|"Hosted HTTPS and WSS"| Worker["Cloudflare Worker"]
+  Worker --> Assets["Static assets"]
+  Worker <--> Room["MatchRoom Durable Object"]
+  Alarm["2.45-second alarm"] --> Room
+  Room <-->|"State, balls and replay blocks"| EdgeDB[("Durable Object SQLite")]
+  Room <-->|"Templates, moderation, intents and highlights"| Model["Workers AI or configured Gemini"]
   Browser["Browser and offline scorecard"] <-->|"HTTP and WebSocket"| API["Node service"]
   Simulator["2.8-second simulator"] --> Writer["Delivery transaction"]
   API -->|"admin simulation and mutations"| Writer
@@ -22,6 +28,7 @@ flowchart LR
 
 | Table | Key and invariant |
 | --- | --- |
+| `replay_blocks` | A compressed copy of 256 final delivery frames keyed by match and first sequence. |
 | `users` | Unique normalized email, scrypt password hash with per-user salt, and a server-assigned role. |
 | `sessions` | Digest of an opaque random bearer token, expiry and user ID. |
 | `matches` | Match ID, current sequence number and simulator state. |
@@ -41,6 +48,8 @@ The browser loads a score snapshot with a cursor, then opens the WebSocket with 
 An over is open until its first delivery, including an extra. During a running over the next over is open. The server evaluates the target and inserts the unique pick within the same write transaction. Settlement includes all runs in that over, including extras and shortened final overs. If an innings ends before an open over starts, its picks are void. Leaderboard totals include settled picks across all demo games.
 
 ## AI guardrails
+
+A sample serialized template request including schema measured 607 UTF-8 bytes. At an estimated 200 input and 150 output tokens per call, 72 calls would use about 2,596 neurons per day at [Workers AI rates](https://developers.cloudflare.com/workers-ai/platform/pricing/) for Llama 3.3 70B FP8. This is an estimate, not measured usage. Prompt lengths vary and the daily free allocation of 10,000 is shared with other AI features.
 
 The server asks for five templates for the least populated delivery type every 20 minutes at most, stopping at 20 per type. A persisted attempt timestamp also limits retries after a restart. Only cricket phrases consistent with that outcome and valid player slots survive validation. The in-memory bank avoids recent repeats. An existing model choice or deterministic line covers empty categories. Replay reads the saved line. A model call never blocks delivery.
 
@@ -74,4 +83,4 @@ The GitHub Actions run records the six-ball measurement above. The updated smoke
 
 Socket count, memory per connection, outbound bandwidth and reconnect traffic would hit the single process first. A 450-byte event every 2.8 seconds to 100,000 fans is about 16 MB/s of outbound payload before framing, TLS, chat, and replay. Connections with an overflowing send buffer are dropped and recover by replay. This build caps the hub at 2,000 simultaneous connections to bound local resource use.
 
-For horizontal scale, run one elected simulator writer, put the durable event log and predictions in Postgres, and distribute committed events to regional WebSocket nodes through a broker. Redis pub/sub can distribute live notices, with durable replay filling any gaps. Transactional outbox publication would cover a crash between delivery commit and broadcast. Use a cached recent window and jittered reconnects to reduce read load during outages. A worker pool and quota-aware batching would handle model work separately. The local 50-client test verifies the single-process ordering design. Production capacity and latency need measurement on the deployed URL.
+The single match room breaks first. Its connection guard rejects new sockets at 2,000, far below 100,000 fans. A single broadcast loop would also concentrate all send work on one object. For horizontal scale, run one elected simulator writer, put the durable event log and predictions in Postgres, and distribute committed events to regional WebSocket nodes through a broker. Redis pub/sub can distribute live notices, with durable replay filling any gaps. Transactional outbox publication would cover a crash between delivery commit and broadcast. Use a cached recent window and jittered reconnects to reduce read load during outages. A worker pool and quota-aware batching would handle model work separately. The local 50-client test verifies the single-process ordering design. Production capacity and latency need measurement on the deployed URL.

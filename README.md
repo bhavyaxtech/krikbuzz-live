@@ -49,7 +49,7 @@ The commentary library asks for five templates for one outcome at most once ever
 | M6 Match AI | AI-written templates are reused with current ball facts. Lines carry a source label and are saved for replay. All numerical answers are derived from the current game. |
 | M7 Product quality | Responsive UI, score reconnect state, recent deliveries, authentication dialogs, and keyboard-accessible forms. |
 | G1 Redis fan-out | Single Node instance in this build. |
-| G2 Innings summary | Three grounded highlights, ordered by the configured model. Covered with a mock provider. |
+| G2 Innings summary | Three grounded highlights, ordered by the configured model. Verified on the live scorecard and with a mock provider. Highlight order can be reused. |
 | Bonus | Installable PWA caches the last scorecard. Verified with a mobile Chromium context reloaded after its network was disabled. |
 
 ## API contract
@@ -71,6 +71,8 @@ Write requests use JSON. Protected routes require `Authorization: Bearer <token>
 | `POST /api/matches/:id/simulate` | Creates one delivery with an admin token |
 
 The prediction target is exposed as `prediction: { innings, over }` on the match and delivery payloads. It uses a match-wide innings ID and a one-based over. A wide or no-ball can lock voting even though it doesn't advance the legal delivery count.
+
+The optional browser check uses Playwright with Chromium installed locally. Run `node scripts/check-offline.mjs http://127.0.0.1:8788/` while the Worker is running.
 
 ## Host the app
 
@@ -103,6 +105,7 @@ Verify the public deployment in a fresh browser session. Check that successive b
 
 | Tool | Contribution | Verification |
 | --- | --- | --- |
+| OpenAI Codex | Added structured match questions, replay blocks, socket recovery, admin rotation, a validated template library, CI and keyboard fixes. | Used fixed game fixtures, local Worker tests, a Chromium network outage and mobile and desktop focus checks. |
 | OpenAI Codex | Drafted the match server, client, tests, setup and architecture docs from the Round 2 brief. | Compared the endpoint names with the expanded portal brief and ran the local contract and cricket tests. |
 | ImageGen | Generated the stadium image in `public/stadium.webp` using the built-in image generation tool. | Inspected the result and checked that score text is readable over the image. |
 | Claude Code | Diagnosed delivery latency, fixed match recovery and cadence, and wrote the clock-corrected and signed-in checks. | Imported as a patch. The local test suite and Worker build verify the import. |
