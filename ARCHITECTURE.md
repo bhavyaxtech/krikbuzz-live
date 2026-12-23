@@ -1,0 +1,53 @@
+# Architecture
+
+Krikbuzz runs the simulator, Express API, WebSocket hub and static web client on one Node service. SQLite is the source of truth. The Gemini adapter can be enabled with a server-side environment secret.
+
+```mermaid
+flowchart LR
+  Browser["Browser and offline scorecard"] <-->|"HTTP and WebSocket"| API["Node service"]
+  Simulator["2.8-second simulator"] --> Writer["Delivery transaction"]
+  API -->|"admin simulation and mutations"| Writer
+  Writer --> DB[("SQLite on persistent disk")]
+  DB --> API
+  Writer -->|"after commit"| Hub["Per-match WebSocket room"]
+  DB -->|"ordered reconnect replay"| Hub
+  Hub --> Browser
+  DB -->|"pending commentary and innings facts"| AI["Gemini adapter"]
+  API <-->|"chat verdict and question intent"| AI
+  AI -->|"validated selections"| DB
+  AI -->|"commentary and highlights"| Hub
+```
+
+## Data model
+
+| Table | Key and invariant |
+| --- | --- |
+| `users` | Unique normalized email, scrypt password hash with per-user salt, and a server-assigned role. |
+| `sessions` | Digest of an opaque random bearer token, expiry and user ID. |
+| `matches` | Match ID, current sequence number and simulator state. |
+| `balls` | Primary key `(match_id, seq)`. Each payload contains the delivery facts and score after the delivery. The nullable commentary field is also the durable record of outstanding AI work. |
+| `predictions` | Primary key `(match_id, user_id, innings, over)`. Stores a bucket, settlement points, timestamp and any void marker. |
+| `chat` and `chat_attempts` | Accepted messages have their own IDs. A second table reserves rate-limit slots before asynchronous moderation. |
+| `innings_summaries` | Primary key `(match_id, innings)`. Stores three verified statements in the order chosen by the model. |
+
+## Delivery and reconnect
+
+The simulator starts from the last committed state. Each write advances the sequence, inserts the ball, updates the score, and settles eligible predictions in one transaction. Wides and no-balls add runs and count as the start of an over without incrementing its legal-ball count. The simulator alternates five-over innings and rolls into a new game after the chase. The sequence and global innings ID keep increasing across games and process restarts.
+
+The browser loads a score snapshot with a cursor, then opens the WebSocket with that cursor. The server pages through deliveries with `seq > cursor` in ascending order and yields between pages. The queries continue through any deliveries committed while replay is running. When the next query returns no rows, room admission and the `ready` message happen in the same synchronous event-loop turn. Live messages then follow on the same ordered socket. The client ignores duplicates, reconnects if it observes a gap, and refreshes chat and leaderboard after `ready`. HTTP replay takes a fixed high-water mark and streams the matching rows in bounded pages.
+
+## Predictions
+
+An over is open until its first delivery, including an extra. During a running over the next over is open. The server evaluates the target and inserts the unique pick within the same write transaction. Settlement includes all runs in that over, including extras and shortened final overs. If an innings ends before an open over starts, its picks are void. Leaderboard totals include settled picks across all demo games.
+
+## AI guardrails
+
+The simulator publishes immediate commentary derived from the ball. A background job reads outstanding balls and sends Gemini pairs of complete, fact-checked lines. The server validates the returned choice indices, saves each selected line and publishes a follow-up. Provider backoff keeps the feed independent of the model.
+
+“Ask the match” recognizes common questions locally and allows the model to classify other questions into a fixed set of data lookups. SQL and server formatting generate every numeric answer. Unsupported questions receive a refusal. A model completion cannot supply a number or add a new database operation. Chat uses a fast local abuse filter followed by Gemini with a strict allow/block response when configured. Messages appear in the room only after moderation and a successful insert. Innings summaries use the same validated selection approach for three server-computed statements.
+
+## What changes at 100,000 fans
+
+Socket count, memory per connection, outbound bandwidth and reconnect traffic would hit the single process first. A 450-byte event every 2.8 seconds to 100,000 fans is about 16 MB/s of outbound payload before framing, TLS, chat, and replay. Connections with an overflowing send buffer are dropped and recover by replay. This build caps the hub at 2,000 simultaneous connections to bound local resource use.
+
+For horizontal scale, run one elected simulator writer, put the durable event log and predictions in Postgres, and distribute committed events to regional WebSocket nodes through a broker. Redis pub/sub can distribute live notices, with durable replay filling any gaps. Transactional outbox publication would cover a crash between delivery commit and broadcast. Use a cached recent window and jittered reconnects to reduce read load during outages. A worker pool and quota-aware batching would handle model work separately. The local 50-client test verifies the single-process ordering design. Production capacity and latency need measurement on the deployed URL.

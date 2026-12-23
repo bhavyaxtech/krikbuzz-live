@@ -1,0 +1,89 @@
+# Krikbuzz Live
+
+Krikbuzz Live is a mobile-first cricket match centre for the India AI Open Full Stack Developer Build track. The `demo` room continuously simulates five-over games between fictional Mumbai and Bengaluru teams. Guests can follow the score and ask questions. Signed-in fans can predict overs and join the chat.
+
+[India AI Open problem statement](https://placement.acciojob.com/aiopen/)
+
+## Run locally
+
+Install Node.js 22.18 or later and use the following commands from this directory. The local server creates its SQLite database on first launch.
+
+```powershell
+npm ci
+Copy-Item .env.example .env
+npm start
+```
+
+Open [the local match centre](http://127.0.0.1:3000). The default interval is 2.8 seconds. Run `npm test` for the contract and cricket tests.
+
+### Test accounts
+
+| Role | Setup |
+| --- | --- |
+| Fan | Sign up in the app, or set `SEED_DEMO_FAN=true` before startup and log in as `fan@example.com` with `DemoFan2026!`. The shared account is intended for local testing. |
+| Admin | Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` before the first startup with a fresh, private email. Sign in using the same login endpoint. Keep these credentials in the host's secret store. |
+
+The server creates bootstrap accounts only when the email is new. Use the same private admin account across restarts. Signup always creates a fan role.
+
+### Gemini configuration
+
+Set `GEMINI_API_KEY` in the ignored `.env` file or your host's environment settings. Set `GEMINI_MODEL` to a model with structured output available to the key. The default is `gemini-3.5-flash-lite`. With a key, the server uses Gemini to select delivery commentary, classify open-ended questions, moderate chat, and rank innings highlights. Monitor the provider quota when leaving the demo running. The commentary worker checks for pending deliveries every six seconds and backs off after rejected calls.
+
+With no key, the simulator delivers template commentary, supported questions use the built-in intents, chat uses the local abuse filter, and innings highlights are disabled. With a key configured, chat rejects model outages with HTTP 503 so unreviewed messages stay out of the room.
+
+[Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output)
+
+## Feature status
+
+| Requirement | Implementation and verification |
+| --- | --- |
+| M1 Auth and roles | Bearer sessions, fan signup, and an environment-seeded admin. Local contract tests cover role enforcement and session revocation. |
+| M2 Score and storage | SQLite delivery log and transactional score updates. Legal balls determine overs and run rate. Tests cover no-balls, wides, chase completion, and restart recovery. |
+| M3 WebSockets | Ordered catch-up and fan-out. The local suite checks 50 simultaneous clients and crosses replay page boundaries while balls arrive. |
+| M4 Predictions | One pick per fan and over. Exact picks score 10, adjacent picks score 3. Predictions for overs that never start are void. The leaderboard updates on each completed over. |
+| M5 Chat | WebSocket delivery and a persisted sliding window of 5 attempts per 10 seconds. Local filter and optional Gemini moderation. The provider-backed path is covered with a mock. |
+| M6 Match AI | Draft commentary is available with the ball. Gemini's structured selections update the feed asynchronously. Answers come from recorded balls and server-calculated stats. Provider-backed selection, Q&A and error handling are tested with mocks. A real Gemini key is required to verify provider behavior. |
+| M7 Product quality | Responsive UI, score reconnect state, recent deliveries, authentication dialogs, and keyboard-accessible forms. |
+| G1 Redis fan-out | Single Node instance in this build. |
+| G2 Innings summary | Three grounded highlights, ordered by Gemini when configured. Covered with a mock provider. |
+| Bonus | Installable PWA caches the last scorecard. Verified with a mobile Chromium context reloaded after its network was disabled. |
+
+## API contract
+
+Write requests use JSON. Protected routes require `Authorization: Bearer <token>`.
+
+| Method and route | Input and result |
+| --- | --- |
+| `GET /api/health` | `{ "status": "ok" }` |
+| `POST /api/auth/signup` | `{ email, password, name }` → `{ token, user }` |
+| `POST /api/auth/login` | `{ email, password }` → `{ token, user }` |
+| `GET /api/matches` | `{ matches }`, including the live match `demo` |
+| `GET /api/matches/:id/balls?since=<seq>` | `{ balls }`, sorted by sequence, exclusive of `since` |
+| `WS /ws?matchId=<id>&since=<seq>` | Ordered `{ type: "ball", seq, ... }` messages and separate room events |
+| `POST /api/matches/:id/predictions` | `{ innings, over, bucket }`, where `bucket` is `0-5`, `6-10`, or `11+`. A locked or duplicate pick returns 409. |
+| `GET /api/matches/:id/leaderboard` | `{ leaderboard }`, sorted by points |
+| `POST /api/matches/:id/chat` | `{ text }` → `{ message }`. Blocked content returns 422 and excess attempts return 429. |
+| `POST /api/matches/:id/ask` | `{ question }` → `{ answer }` |
+| `POST /api/matches/:id/simulate` | Creates one delivery with an admin token |
+
+The prediction target is exposed as `prediction: { innings, over }` on the match and delivery payloads. It uses a match-wide innings ID and a one-based over. A wide or no-ball can lock voting even though it doesn't advance the legal delivery count.
+
+## Host the app
+
+Run the included Dockerfile on one always-on service with WebSocket support and persistent storage. The container listens on port 3000 unless the host supplies `PORT`. Mount a writable persistent volume at `/data` for the default database path. For Render, the included `render.yaml` requests a paid Starter web service with a persistent disk. Configure the secret values in the host dashboard.
+
+[Render WebSockets](https://render.com/docs/websocket) · [Render persistent disks](https://render.com/docs/disks)
+
+Verify the public deployment in a fresh browser session. Check that successive balls arrive, then interrupt and reconnect, make a prediction, send a chat message, and ask for the current scorer. Run the local suite before changes to the deployment.
+
+## AI usage log
+
+| Tool | Contribution | Verification |
+| --- | --- | --- |
+| OpenAI Codex | Drafted the match server, client, tests, setup and architecture docs from the Round 2 brief. | Compared the endpoint names with the expanded portal brief and ran the local contract and cricket tests. |
+| ImageGen | Generated the stadium image in `public/stadium.webp` using the built-in image generation tool. | Inspected the result and checked that score text is readable over the image. |
+| Gemini | Configurable runtime integration for commentary, question intent, moderation, and highlights. | Tests use injected model responses and check that displayed numbers come from the database. Live provider verification is pending. |
+
+ImageGen prompt used for the stadium
+
+> Photorealistic editorial sports photography, wide panoramic 3:1 composition for a live cricket scoreboard website hero. A packed Indian cricket stadium at night, seen from the low boundary rope, lush green cricket field, dramatic white floodlights, dark midnight-teal atmosphere, subtle haze, small distant players in white and spectators. Main stadium lights on the right half, left half in deeper shadows for overlay UI legibility. Refined authentic cricket broadcast feel, high contrast, visually quiet. No text, no logos, no typography, no graphics.
