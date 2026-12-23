@@ -1,3 +1,4 @@
+import { transaction } from './store.js';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 
@@ -43,10 +44,23 @@ export function revoke(db, header) {
 }
 
 export async function seedUser(db, { email, password, name, role }) {
-  if (!validEmail(email) || !validPassword(password)) throw new Error(`Invalid ${role} seed credentials`);
-  const stored = await hashPassword(password);
-  db.prepare('INSERT OR IGNORE INTO users (email, password, name, role) VALUES (?, ?, ?, ?)').run(email, stored, name, role);
-  if (db.prepare('SELECT role FROM users WHERE email = ?').get(email).role !== role) {
-    throw new Error(`The ${role} seed email already belongs to a different role`);
+  if (!validEmail(email) || !validPassword(password)) {
+    console.warn('Invalid account seed settings. Skipping bootstrap.');
+    return;
   }
+  const existing = db.prepare('SELECT id, role, password FROM users WHERE email = ?').get(email);
+  if (existing && existing.role !== role) {
+    console.warn('Seed account role conflict. Existing user left unchanged.');
+    return;
+  }
+  if (existing && (role !== 'admin' || await checkPassword(password, existing.password))) return;
+  const stored = await hashPassword(password);
+  if (!existing) {
+    db.prepare('INSERT OR IGNORE INTO users (email, password, name, role) VALUES (?, ?, ?, ?)').run(email, stored, name, role);
+    return;
+  }
+  transaction(db, () => {
+    db.prepare("UPDATE users SET password = ? WHERE id = ? AND role = 'admin'").run(stored, existing.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(existing.id);
+  });
 }

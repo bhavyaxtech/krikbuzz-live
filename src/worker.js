@@ -56,7 +56,7 @@ export class MatchRoom extends DurableObject {
       const workersModel = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
       const generate = makeGemini(env.GEMINI_API_KEY, geminiModel) ?? makeWorkersAI(env.AI, workersModel);
       const aiChoiceScope = env.GEMINI_API_KEY ? 'v1:' + geminiModel : 'workers-ai:v1:' + workersModel;
-      const admin = env.ADMIN_EMAIL && env.ADMIN_PASSWORD
+      const admin = env.ADMIN_EMAIL || env.ADMIN_PASSWORD
         ? { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD }
         : undefined;
       this.match = await createMatchServer({

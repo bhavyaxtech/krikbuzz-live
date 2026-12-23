@@ -23,7 +23,7 @@ Open [the local match centre](http://127.0.0.1:3000). The default interval is 2.
 | Fan | Sign up in the app, or set `SEED_DEMO_FAN=true` before startup and log in as `fan@example.com` with `DemoFan2026!`. The shared account is intended for local testing. |
 | Admin | Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` before the first startup with a fresh, private email. Sign in using the same login endpoint. Keep these credentials in the host's secret store. |
 
-The server creates bootstrap accounts only when the email is new. Use the same private admin account across restarts. Signup always creates a fan role.
+If the configured admin password changes, startup rehashes it and revokes that admin’s sessions in one transaction. Invalid settings and conflicting fan accounts are skipped. Use the same private admin account across restarts. Signup always creates a fan role.
 
 ### AI configuration
 

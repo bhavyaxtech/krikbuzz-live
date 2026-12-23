@@ -258,3 +258,30 @@ test('simulator ticks automatically and persisted users, predictions, chat and b
     await second.close();
   }
 });
+
+test('admin rotation revokes only old admin sessions and unchanged settings preserve them', async t => {
+  const folder = await mkdtemp(join(tmpdir(), 'kb-admin-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const dbPath = join(folder, 'auth.sqlite');
+  const login = '/api/auth/login';
+  const first = await boot(null, { dbPath, admin });
+  const token = (await first.request(login, admin)).data.token;
+  const fan = (await first.signup('Guest')).data;
+  await first.close();
+  const same = await boot(null, { dbPath, admin });
+  assert.equal((await same.request('/api/auth/me', undefined, token)).status, 200);
+  await same.close();
+  const next = { ...admin, password: admin.password+'-changed' };
+  const rotated = await boot(null, { dbPath, admin: next });
+  assert.equal((await rotated.request(login, admin)).status, 401);
+  assert.equal((await rotated.request(login, next)).status, 200);
+  assert.equal((await rotated.request('/api/auth/me', undefined, token)).status, 401);
+  assert.equal((await rotated.request('/api/auth/me', undefined, fan.token)).status, 200);
+  await rotated.close();
+  for (const settings of [{ ...admin, email: fan.user.email }, { email: 'invalid' }]) {
+    const app = await boot(null, { dbPath, admin: settings });
+    assert.equal((await app.request('/api/health')).status, 200);
+    assert.equal((await app.request('/api/auth/me', undefined, fan.token)).data.user.role, 'fan');
+    await app.close();
+  }
+});
