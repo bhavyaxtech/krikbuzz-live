@@ -3,6 +3,10 @@ import { bucketOf, newInnings, outcome, playDelivery, pointsFor, scorecard, team
 
 export function initializeStore(db) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS replay_blocks (
+      match_id TEXT NOT NULL, first_seq INTEGER NOT NULL, frames BLOB NOT NULL,
+      PRIMARY KEY(match_id,first_seq)
+    ) WITHOUT ROWID;
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
       password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('fan', 'admin'))

@@ -48,6 +48,10 @@ The simulator publishes immediate commentary derived from the ball. When a model
 
 ## Cloudflare Free limits
 
+A 140,000-ball cold replay uses 545 sealed 256-ball blocks plus 480 recent rows, or 1,025 data rows instead of 140,000 per fan. Fifty independent cold reads use about 51,250 instead of 7 million, excluding metadata. Missing blocks fall back to the original rows. Four decoded pages can be shared in memory. The free allowance is 5 million rows read per day. A commentary cursor avoids rescanning completed deliveries. The last 120 are checked on restart.
+
+Workers does not document WebSocket bufferedAmount. During catch-up we pause for 12 ms after roughly 32 KiB and verify sequence and socket state. This limits send bursts without requiring a new acknowledgement protocol. It cannot guarantee a bound on the transport queue for arbitrarily slow clients. All original rows remain, with compact versioned keys for new records. Monitor storage including the extra block copies.
+
 A Durable Object alarm schedules deliveries every 2.45 seconds to leave 550 ms for scheduling delays before a three-second gap. A request that finds the match overdue now delivers the ball itself. The ball row carries the compressed post-delivery state so the Cloudflare simulator can recover from the newest row without a second state write on every ball. The primary key services replay. Cloudflare queries for innings and match totals use the first delivery sequence as a range bound. The Worker uses cached model choices to avoid making a provider request per delivery.
 
 The default cadence is about 35,300 deliveries and alarm schedules per day. A saved model choice is written with its ball, so a delivery normally costs one row insert and one alarm schedule. That is about 70,500 of the account's 100,000 daily Durable Object row writes before other activity. Free limits are account-wide. Alarms may run late during provider maintenance. The live simulator and chat depend on those account quotas, and AI features also depend on the Workers AI or Gemini quota.

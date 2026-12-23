@@ -1,3 +1,4 @@
+import { replayPage } from './replay.js';
 import { createServer } from 'node:http';
 import express from 'express';
 import helmet from 'helmet';
@@ -121,14 +122,13 @@ export async function createMatchServer({
     const since = parseCursor(req.query.since);
     if (since === null) return reply(res, 400, 'since must be a non-negative integer.');
     const { seq } = matchState(db, id);
-    const query = db.prepare('SELECT seq, payload, ai_line FROM balls WHERE match_id = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT 256');
     res.type('json').write('{"balls":[');
     let cursor = since;
     while (cursor < seq && !res.destroyed && !closing) {
-      const rows = query.all(id, cursor, seq);
+      const rows = replayPage(db, id, cursor, seq);
       if (!rows.length) break;
-      const chunk = (cursor === since ? '' : ',') + rows.map(row => JSON.stringify(readBall(row))).join(',');
-      cursor = rows.at(-1).seq;
+      const chunk = (cursor === since ? '' : ',') + rows.map(([,line]) => line).join(',');
+      cursor = rows.at(-1)[0];
       if (!res.write(chunk)) {
         await new Promise(resolve => {
           const done = () => { res.off('drain', done); res.off('close', done); resolve(); };

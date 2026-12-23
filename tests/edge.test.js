@@ -41,3 +41,42 @@ test('joined sockets see no pre-join broadcast and grouped sends stay ordered', 
   await Promise.all(jobs);
   for (const fan of ready) assert.deepEqual(fan.events, fan === fresh ? ['leaderboard'] : ['ball', 'leaderboard']);
 });
+
+import { buildBlock, replayPage, sendPage } from '../src/replay.js';
+import { enrichCommentary } from '../src/ai.js';
+
+test('replay blocks match original rows at all boundaries, with missing blocks and a live tail', async () => {
+  const db = edge();
+  db.compact = true;
+  const balls = Array.from({length: 800}, () => advance(db,'demo',()=>({kind:'runs',batRuns:1,extras:0}),()=> 'One run.'));
+  const check = () => {
+    for (const since of [0,1,255,256,257,511,512,800]) {
+      let cursor = since;
+      const result = [];
+      while (cursor < 800) {
+        const page = replayPage(db,'demo',cursor,800);
+        assert.ok(page.length);
+        result.push(...page.map(([,text])=>JSON.parse(text)));
+        cursor = page.at(-1)[0];
+      }
+      assert.deepEqual(result,balls.slice(since));
+    }
+  };
+  check();
+  assert.equal(buildBlock(db,'demo',511),false);
+  assert.equal(buildBlock(db,'demo',800),true);
+  check();
+  assert.equal(buildBlock(db,'demo',800),true);
+  assert.equal(buildBlock(db,'demo',800),false);
+  check();
+  let cursor=510;
+  const got=[];
+  const socket={readyState:1,send(text){got.push(JSON.parse(text).seq);if(got.length===1)advance(db,'demo');}};
+  while(cursor<matchState(db,'demo').seq) cursor=await sendPage(socket,replayPage(db,'demo',cursor,matchState(db,'demo').seq),cursor);
+  assert.deepEqual(got,Array.from({length:291},(_,i)=>511+i));
+  const blocks=db.prepare('SELECT COUNT(*) AS n FROM replay_blocks').get().n;
+  console.log('Replay rows before',800,'after',blocks + 800-blocks*256);
+  await enrichCommentary(db,'demo',async()=>({choices:[1]}),'scope');
+  assert.equal(db.commentaryThrough,801);
+  db.close();
+});

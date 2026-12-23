@@ -1,3 +1,4 @@
+import { buildBlock, replayPage, sendPage } from './replay.js';
 import { DurableObject } from 'cloudflare:workers';
 import { httpServerHandler } from 'cloudflare:node';
 import { createMatchServer } from './match-service.js';
@@ -10,7 +11,6 @@ export { SingaporeRelay } from './singapore-relay.js';
 const id = 'demo';
 // Leave 550 ms of scheduling headroom before the three-second delivery target.
 const interval = 2450;
-const replayBatch = 64;
 const replayCacheSize = 256;
 
 function edgeDatabase(storage, compact) {
@@ -37,7 +37,7 @@ function edgeDatabase(storage, compact) {
 export class MatchRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
-    this.db = edgeDatabase(ctx.storage, env.COMPACT_HISTORY === 'true');
+    this.db = edgeDatabase(ctx.storage, env.COMPACT_HISTORY !== 'false');
     this.nextCleanup = Date.now() + 60_000;
     this.nextCommentary = 0;
     this.alarmScheduled = false;
@@ -47,7 +47,6 @@ export class MatchRoom extends DurableObject {
     this.replayFrames = new Map();
     this.standardSockets = new Set();
     this.defaultSocketMode = env.LIVE_SOCKET_MODE === 'standard' ? 'standard' : 'hibernation';
-    this.readReplay = this.db.prepare('SELECT seq, payload, ai_line FROM balls WHERE match_id = ? AND seq > ? ORDER BY seq LIMIT ?');
     const row = this.db.prepare('SELECT payload FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id);
     const lastBall = row && readBall(row);
     this.lastBallAt = lastBall?.timestamp ?? 0;
@@ -98,20 +97,12 @@ export class MatchRoom extends DurableObject {
           this.readySockets.add(socket);
           return;
         }
-        const rows = this.readReplay.all(id, last, replayBatch);
+        const rows = replayPage(this.db, id, last, this.latestSeq);
         if (!rows.length) {
           socket.close(1011, 'Replay cursor unavailable');
           return;
         }
-        for (const row of rows) {
-          let message = this.replayFrames.get(row.seq);
-          if (message === undefined) {
-            message = JSON.stringify(readBall(row));
-            this.cacheFrame(row.seq, message);
-          }
-          socket.send(message);
-          last = row.seq;
-        }
+        last = await sendPage(socket, rows, last);
         if (last !== this.latestSeq) await new Promise(resolve => setTimeout(resolve, 0));
       }
     } catch {
@@ -124,9 +115,7 @@ export class MatchRoom extends DurableObject {
   }
 
   relayReplayPage(since, through) {
-    return this.db.prepare('SELECT seq, payload, ai_line FROM balls WHERE match_id = ? AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?')
-      .all(id, since, through, replayBatch)
-      .map(row => [row.seq, this.replayFrames.get(row.seq) ?? JSON.stringify(readBall(row))]);
+    return replayPage(this.db, id, since, through);
   }
 
   overdue() {
@@ -182,7 +171,13 @@ export class MatchRoom extends DurableObject {
   }
 
   alarm() {
-    return this.deliver();
+    return this.deliver().then(() => {
+      if (this.latestSeq < (this.nextBlockAt ?? 512)) return;
+      this.nextBlockAt = this.latestSeq + 1;
+      this.ctx.waitUntil(new Promise(resolve => setTimeout(resolve, 200)).then(() => {
+        if (!buildBlock(this.db, id, this.latestSeq)) this.nextBlockAt = (Math.floor(this.latestSeq / 256) + 1) * 256;
+      }).catch(() => console.warn('Replay block deferred')));
+    });
   }
 
   async deliver() {

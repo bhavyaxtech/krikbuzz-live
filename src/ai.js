@@ -104,10 +104,15 @@ async function chooseLines(generate, entries) {
 }
 
 export async function enrichCommentary(db, id, generate, scope) {
-  const floor = db.edge ? Math.max(0, db.prepare('SELECT seq FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id)?.seq - 120 || 0) : 0;
+  const latest = db.edge ? db.prepare('SELECT seq FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id)?.seq ?? 0 : 0;
+  const floor = db.edge ? Math.max(0, latest - 120, db.commentaryThrough ?? 0) : 0;
+  const limit = scope ? 120 : 18;
   const rows = db.prepare('SELECT seq, payload FROM balls WHERE match_id = ? AND seq > ? AND ai_line IS NULL ORDER BY seq LIMIT ?')
-    .all(id, floor, scope ? 120 : 18);
-  if (!rows.length) return [];
+    .all(id, floor, limit);
+  if (!rows.length) {
+    if (db.edge) db.commentaryThrough = latest;
+    return [];
+  }
   const entries = rows.map(row => {
     const ball = decodePayload(row.payload);
     return { seq: row.seq, options: alternatives(ball), name: patternOf(ball) };
@@ -130,11 +135,13 @@ export async function enrichCommentary(db, id, generate, scope) {
   } else {
     choices = await chooseLines(generate, entries);
   }
-  return transaction(db, () => entries.map(({ seq, options }, index) => {
+  const updates = transaction(db, () => entries.map(({ seq, options }, index) => {
     const commentary = options[choices[index]];
     db.prepare('UPDATE balls SET ai_line = ? WHERE match_id = ? AND seq = ?').run(commentary, id, seq);
     return { type: 'commentary', seq, commentary, ai: true };
   }));
+  if (db.edge) db.commentaryThrough = rows.length === limit ? rows.at(-1).seq : latest;
+  return updates;
 }
 
 export async function summarizeInnings(db, id, ball, generate, scope) {

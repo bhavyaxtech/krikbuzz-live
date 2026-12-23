@@ -1,3 +1,4 @@
+import { sendPage } from './replay.js';
 import { DurableObject } from 'cloudflare:workers';
 import { parseCursor } from './cursor.js';
 
@@ -140,12 +141,7 @@ export class SingaporeRelay extends DurableObject {
         const page = await this.getPage(cursor, this.cursor);
         if (socket.readyState !== 1 || upstream !== this.upstream) return;
         if (!page.length) break;
-        for (const [seq, text] of page) {
-          if (seq !== cursor + 1) throw new Error('Missing delivery in replay');
-          this.remember(seq, text);
-          socket.send(text);
-          cursor = seq;
-        }
+        cursor = await sendPage(socket, page, cursor, () => upstream === this.upstream);
       }
       this.closeClient(socket, 1012, 'Reconnect to resume');
     } catch {
