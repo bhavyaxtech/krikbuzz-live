@@ -54,7 +54,7 @@ The default cadence is about 29,800 deliveries and alarm schedules per day. One 
 
 ### Singapore WebSocket relay
 
-Connections that enter Cloudflare at Singapore use a single regional relay. It opens one upstream WebSocket to the match room while there are subscribers and sends each received event to the regional sockets. The origin stays the only writer and the replay source. The relay shares concurrent replay-page requests and keeps a bounded recent-frame cache. After a lost upstream connection, affected fans reconnect with their last sequence. Initial relay failures fall back to the origin, and other Cloudflare points of presence connect to the origin directly.
+The optional Singapore relay is disabled on the live deployment. The public load test saw more tail latency and a readiness timeout with it enabled. When enabled, connections that enter Cloudflare at Singapore use a single regional relay. It opens one upstream WebSocket to the match room while there are subscribers and sends each received event to the regional sockets. The origin stays the only writer and the replay source. The relay shares concurrent replay-page requests and keeps a bounded recent-frame cache. After a lost upstream connection, affected fans reconnect with their last sequence. Initial relay failures fall back to the origin, and other Cloudflare points of presence connect to the origin directly.
 
 The relay stores no match data and uses one outbound stream. It closes the stream when the last subscriber leaves. Because that outbound stream can keep the relay active while fans are connected, its duration counts toward the Workers Free account quota.
 
