@@ -141,7 +141,7 @@ test('chat moderation blocks abusive messages before persistence and enforces th
 test('grounded answers and AI selected commentary and innings highlights', { timeout: 6000 }, async t => {
   const mockModel = async (_prompt, input) => {
     if (Array.isArray(input)) return typeof input[0] === 'string' ? { order: [1, 0, 2] } : { choices: input.map(() => 1) };
-    if (input.question === 'Give me the batting leader') return { intent: 'topScorer', fabricated: 9999 };
+    if (input.question === 'Give me the batting leader') return { metric: 'topScorer', player: null, team: null, period: 'game' };
     return { intent: 'unknown' };
   };
   const app = await boot(t, { choose: () => ({ kind: 'runs', batRuns: 4, extras: 0 }), generate: mockModel });
