@@ -72,6 +72,21 @@ The prediction target is exposed as `prediction: { innings, over }` on the match
 
 ## Host the app
 
+The Cloudflare deployment uses Workers Free, static assets, and a SQLite Durable Object. To run the same runtime locally and exercise its public contract, use:
+
+```powershell
+npm ci
+npx wrangler dev --local --port 8788
+# Run the following command in a second terminal.
+node scripts/check-live.mjs http://127.0.0.1:8788
+```
+
+Deploy to an account that has Workers Free enabled with `npx wrangler deploy`. Open the site or call `/api/health` to start the match alarm. In the Worker dashboard, use **Settings → Variables and Secrets → Add → Secret** for `GEMINI_API_KEY` and optionally the private admin credentials `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Cloudflare uses the quota-saving commentary mode automatically. Keep Gemini billing disabled for the Free Tier.
+
+[Cloudflare Durable Objects pricing and limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) · [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+
+### Other Node hosts
+
 Run the included Dockerfile on one always-on service with WebSocket support and persistent storage. The container listens on port 3000 unless the host supplies `PORT`. Mount a persistent volume at `/data` that is writable by the container's `node` user (UID 1000). For Render, the included `render.yaml` uses its Node runtime in Singapore with the 0.5 vCPU, 512 MB plan and a 3 GB persistent disk. The Render service stores its database under `/var/data`. The simulator writes roughly 31,000 deliveries a day at the default interval, so check disk usage during the demo. Configure the secret values in the host dashboard.
 
 [Render WebSockets](https://render.com/docs/websocket) · [Render persistent disks](https://render.com/docs/disks)

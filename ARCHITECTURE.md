@@ -1,6 +1,6 @@
 # Architecture
 
-Krikbuzz runs the simulator, Express API, WebSocket hub and static web client on one Node service. SQLite is the source of truth. The Gemini adapter can be enabled with a server-side environment secret.
+Krikbuzz shares cricket logic, Express API routes, SQL queries and the static client between the standalone Node service and the Cloudflare deployment. SQLite is the source of truth in either runtime. On Cloudflare, a SQLite Durable Object owns the simulator, API and hibernatable WebSocket room. Worker Static Assets serves the client. The Gemini adapter reads its key from a server-side secret.
 
 ```mermaid
 flowchart LR
@@ -45,6 +45,12 @@ An over is open until its first delivery, including an extra. During a running o
 The simulator publishes immediate commentary derived from the ball. A background job reads outstanding balls and sends Gemini pairs of complete, fact-checked lines. The server validates the returned choice indices, saves each selected line and publishes a follow-up. Provider backoff keeps the feed independent of the model.
 
 “Ask the match” recognizes common questions locally and allows the model to classify other questions into a fixed set of data lookups. SQL and server formatting generate every numeric answer. Unsupported questions receive a refusal. A model completion cannot supply a number or add a new database operation. Chat uses a fast local abuse filter followed by Gemini with a strict allow/block response when configured. Messages appear in the room only after moderation and a successful insert. Innings summaries use the same validated selection approach for three server-computed statements.
+
+## Cloudflare Free limits
+
+A Durable Object alarm schedules deliveries every 2.9 seconds. The ball row carries the compressed post-delivery state so the Cloudflare simulator can recover from the newest row without a second state write on every ball. The primary key services replay. Cloudflare queries for innings and match totals use the first delivery sequence as a range bound. The Worker uses cached Gemini choices to avoid making a provider request per delivery.
+
+The default cadence is about 29,800 deliveries and alarm schedules per day. One row insert, one alarm schedule and at most one commentary update per delivery use about 89,400 of the account's 100,000 daily Durable Object row writes before other activity. Free limits are account-wide. Alarms may run late during provider maintenance. The live simulator and chat depend on those account quotas, and moderation also depends on Google AI Studio quotas when Gemini is enabled.
 
 ## What changes at 100,000 fans
 

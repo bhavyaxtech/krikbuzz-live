@@ -1,15 +1,8 @@
-import { mkdirSync } from 'node:fs';
-import { dirname } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 import { bucketOf, newInnings, outcome, playDelivery, pointsFor, scorecard, teams, upcoming } from './cricket.js';
 
-export function openStore(path) {
-  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-  const db = new DatabaseSync(path);
+export function initializeStore(db) {
   db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA synchronous = NORMAL;
-    PRAGMA foreign_keys = ON;
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name TEXT NOT NULL,
       password TEXT NOT NULL, role TEXT NOT NULL CHECK(role IN ('fan', 'admin'))
@@ -24,10 +17,13 @@ export function openStore(path) {
       match_id TEXT NOT NULL REFERENCES matches(id), seq INTEGER NOT NULL,
       innings INTEGER NOT NULL, over INTEGER NOT NULL, batter TEXT NOT NULL,
       bat_runs INTEGER NOT NULL, payload TEXT NOT NULL, ai_line TEXT,
+      ${db.edge ? 'next_state TEXT NOT NULL,' : ''}
       PRIMARY KEY(match_id, seq)
-    );
-    CREATE INDEX IF NOT EXISTS balls_innings ON balls(match_id, innings, seq);
-    CREATE INDEX IF NOT EXISTS commentary_pending ON balls(match_id, seq) WHERE ai_line IS NULL;
+    ) ${db.edge ? 'WITHOUT ROWID' : ''};
+    ${db.edge ? '' : `
+      CREATE INDEX IF NOT EXISTS balls_innings ON balls(match_id, innings, seq);
+      CREATE INDEX IF NOT EXISTS commentary_pending ON balls(match_id, seq) WHERE ai_line IS NULL;
+    `}
     CREATE TABLE IF NOT EXISTS predictions (
       match_id TEXT NOT NULL REFERENCES matches(id), user_id INTEGER NOT NULL REFERENCES users(id),
       innings INTEGER NOT NULL, over INTEGER NOT NULL, bucket TEXT NOT NULL,
@@ -59,6 +55,7 @@ export function openStore(path) {
 }
 
 export function transaction(db, work) {
+  if (db.edge) return db.transactionSync(work);
   db.exec('BEGIN IMMEDIATE');
   try {
     const result = work();
@@ -71,8 +68,9 @@ export function transaction(db, work) {
 }
 
 export function matchState(db, id) {
-  const row = db.prepare('SELECT seq, state FROM matches WHERE id = ?').get(id);
-  return row && { seq: row.seq, state: JSON.parse(row.state) };
+  const latest = db.edge && db.prepare('SELECT seq, next_state AS state FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id);
+  const row = latest || db.prepare('SELECT seq, state FROM matches WHERE id = ?').get(id);
+  return row && { seq: row.seq, state: decodePayload(row.state) };
 }
 
 export function describeMatch(id, { seq, state }) {
@@ -90,17 +88,21 @@ export function advance(db, id, choose = outcome) {
     if (state.complete) {
       state = newInnings(state.innings + 1, state.innings % 2 ? state.runs + 1 : null);
     }
+    const seq = current.seq + 1;
+    if (current.state.complete) {
+      state.inningsStart = seq;
+      state.previousInningsEnd = seq - 1;
+      state.gameStart = state.innings % 2 ? seq : current.state.gameStart ?? 0;
+    } else if (!state.inningsStart) {
+      state = { ...state, inningsStart: current.seq ? 0 : seq, gameStart: current.seq ? 0 : seq };
+    }
     const delivery = playDelivery(state, choose(state));
     const { settled } = delivery;
-    const seq = current.seq + 1;
     const ball = {
       ...delivery.ball, type: 'ball', matchId: id, seq, timestamp: Date.now(),
       prediction: upcoming(delivery.state), commentary: basicCommentary(delivery.ball),
+      inningsStart: state.inningsStart, gameStart: state.gameStart,
     };
-    db.prepare('INSERT INTO balls VALUES (?, ?, ?, ?, ?, ?, ?, NULL)')
-      .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, JSON.stringify(ball));
-    db.prepare('UPDATE matches SET seq = ?, state = ? WHERE id = ?')
-      .run(seq, JSON.stringify(delivery.state), id);
     if (settled) {
       const answer = bucketOf(settled.runs);
       const update = db.prepare('UPDATE predictions SET points = ? WHERE match_id = ? AND innings = ? AND over = ? AND bucket = ?');
@@ -112,7 +114,16 @@ export function advance(db, id, choose = outcome) {
         db.prepare('UPDATE predictions SET void = 1 WHERE match_id = ? AND innings = ? AND over > ?')
           .run(id, ball.innings, ball.over);
       }
-      db.prepare('UPDATE balls SET payload = ? WHERE match_id = ? AND seq = ?').run(JSON.stringify(ball), id, seq);
+    }
+    const payload = JSON.stringify(ball);
+    const nextState = JSON.stringify(delivery.state);
+    if (db.edge) {
+      db.prepare('INSERT INTO balls (match_id, seq, innings, over, batter, bat_runs, payload, next_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, deflateRawSync(payload), deflateRawSync(nextState));
+    } else {
+      db.prepare('INSERT INTO balls (match_id, seq, innings, over, batter, bat_runs, payload) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(id, seq, ball.innings, ball.over, ball.batter, ball.batRuns, payload);
+      db.prepare('UPDATE matches SET seq = ?, state = ? WHERE id = ?').run(seq, nextState, id);
     }
     return ball;
   });
@@ -128,8 +139,12 @@ export function basicCommentary(ball) {
   return `${ball.batter} adds ${ball.batRuns} ${ball.batRuns === 1 ? 'run' : 'runs'}.`;
 }
 
+export function decodePayload(value) {
+  return JSON.parse(typeof value === 'string' ? value : inflateRawSync(Buffer.from(value)).toString('utf8'));
+}
+
 export function readBall(row) {
-  const ball = JSON.parse(row.payload);
+  const ball = decodePayload(row.payload);
   return row.ai_line ? { ...ball, commentary: row.ai_line, ai: true } : ball;
 }
 

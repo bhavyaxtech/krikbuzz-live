@@ -1,12 +1,7 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import { matchState, readBall } from './store.js';
 
-export function parseCursor(value) {
-  if (value === undefined || value === null) return 0;
-  if (typeof value !== 'string' || !/^\d+$/.test(value)) return null;
-  const cursor = Number(value);
-  return Number.isSafeInteger(cursor) ? cursor : null;
-}
+import { parseCursor } from './cursor.js';
 
 export function makeHub(server, db) {
   const hub = new WebSocketServer({ noServer: true, maxPayload: 1024, perMessageDeflate: false });

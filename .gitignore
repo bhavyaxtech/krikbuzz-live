@@ -5,3 +5,6 @@ node_modules/
 data/
 *.sqlite*
 *.log
+
+.wrangler/
+.dev.vars*

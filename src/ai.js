@@ -1,4 +1,4 @@
-import { transaction } from './store.js';
+import { decodePayload, transaction } from './store.js';
 
 const refusal = 'I cannot answer that from the recorded match data. Try asking about the score, top scorer, wickets, boundaries, run rate or the chase target.';
 const intents = ['topScorer', 'score', 'wickets', 'overs', 'runRate', 'boundaries', 'target', 'lastBall', 'result', 'unknown'];
@@ -57,14 +57,14 @@ export async function askMatch(db, id, question, generate) {
   if (intent === 'unknown') return refusal;
   const recent = db.prepare('SELECT payload FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id);
   if (!recent) return 'No deliveries have been recorded yet.';
-  const ball = JSON.parse(recent.payload);
+  const ball = decodePayload(recent.payload);
   const score = ball.score;
   const first = score.game * 2 - 1;
   if (intent === 'topScorer') {
     const leaders = db.prepare(`
       SELECT batter, SUM(bat_runs) AS runs FROM balls
-      WHERE match_id = ? AND innings >= ? GROUP BY batter ORDER BY runs DESC, batter
-    `).all(id, first);
+      WHERE match_id = ? AND innings >= ? AND seq >= ? GROUP BY batter ORDER BY runs DESC, batter
+    `).all(id, first, ball.gameStart ?? 0);
     const best = leaders[0].runs;
     const tied = leaders.filter(player => player.runs === best).map(player => player.batter);
     return best === 0 ? 'No batter has scored a run in this game yet.'
@@ -85,8 +85,8 @@ export async function askMatch(db, id, question, generate) {
   }
   const counts = db.prepare(`
     SELECT SUM(bat_runs = 4) AS fours, SUM(bat_runs = 6) AS sixes
-    FROM balls WHERE match_id = ? AND innings >= ?
-  `).get(id, first);
+    FROM balls WHERE match_id = ? AND innings >= ? AND seq >= ?
+  `).get(id, first, ball.gameStart ?? 0);
   return `This game has had ${counts.fours} ${counts.fours === 1 ? 'four' : 'fours'} and ${counts.sixes} ${counts.sixes === 1 ? 'six' : 'sixes'}.`;
 }
 
@@ -132,11 +132,12 @@ async function chooseLines(generate, entries) {
 }
 
 export async function enrichCommentary(db, id, generate, scope) {
-  const rows = db.prepare('SELECT seq, payload FROM balls WHERE match_id = ? AND ai_line IS NULL ORDER BY seq LIMIT ?')
-    .all(id, scope ? 120 : 18);
+  const floor = db.edge ? Math.max(0, db.prepare('SELECT seq FROM balls WHERE match_id = ? ORDER BY seq DESC LIMIT 1').get(id)?.seq - 120 || 0) : 0;
+  const rows = db.prepare('SELECT seq, payload FROM balls WHERE match_id = ? AND seq > ? AND ai_line IS NULL ORDER BY seq LIMIT ?')
+    .all(id, floor, scope ? 120 : 18);
   if (!rows.length) return [];
   const entries = rows.map(row => {
-    const ball = JSON.parse(row.payload);
+    const ball = decodePayload(row.payload);
     return { seq: row.seq, options: alternatives(ball), name: [ball.kind, ball.batRuns, row.seq % 3].join(':') };
   });
   let choices;
@@ -167,8 +168,8 @@ export async function enrichCommentary(db, id, generate, scope) {
 export async function summarizeInnings(db, id, ball, generate, scope) {
   const totals = db.prepare(`
     SELECT SUM(bat_runs = 4) AS fours, SUM(bat_runs = 6) AS sixes
-    FROM balls WHERE match_id = ? AND innings = ?
-  `).get(id, ball.innings);
+    FROM balls WHERE match_id = ? AND innings = ? AND seq >= ?
+  `).get(id, ball.innings, ball.inningsStart ?? 0);
   const lines = [
     `${ball.score.battingTeam} finished on ${ball.score.runs}/${ball.score.wickets} in ${ball.score.overs} overs.`,
     `The innings featured ${totals.fours} fours and ${totals.sixes} sixes.`,
