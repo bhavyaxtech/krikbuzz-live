@@ -1,7 +1,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { httpServerHandler } from 'cloudflare:node';
 import { createMatchServer } from './match-service.js';
-import { makeGemini } from './ai.js';
+import { makeGemini, makeWorkersAI } from './ai.js';
 import { initializeStore, matchState, readBall } from './store.js';
 import { parseCursor } from './cursor.js';
 export { SingaporeRelay } from './singapore-relay.js';
@@ -47,13 +47,15 @@ export class MatchRoom extends DurableObject {
     this.lastBallAt = lastBall?.timestamp ?? 0;
     this.latestSeq = lastBall?.seq ?? 0;
     this.ctx.blockConcurrencyWhile(async () => {
-      const model = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
-      const generate = makeGemini(env.GEMINI_API_KEY, model);
+      const geminiModel = env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+      const workersModel = '@cf/meta/llama-3.3-70b-instruct-fp8-fast';
+      const generate = makeGemini(env.GEMINI_API_KEY, geminiModel) ?? makeWorkersAI(env.AI, workersModel);
+      const aiChoiceScope = env.GEMINI_API_KEY ? 'v1:' + geminiModel : 'workers-ai:v1:' + workersModel;
       const admin = env.ADMIN_EMAIL && env.ADMIN_PASSWORD
         ? { email: env.ADMIN_EMAIL, password: env.ADMIN_PASSWORD }
         : undefined;
       this.match = await createMatchServer({
-        database: this.db, generate, admin, aiChoiceScope: 'v1:' + model,
+        database: this.db, generate, admin, aiChoiceScope,
         hubFactory: () => ({ broadcast: (matchId, event) => this.broadcast(matchId, event) }),
         backgroundTask: promise => ctx.waitUntil(promise),
       });

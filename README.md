@@ -25,15 +25,17 @@ Open [the local match centre](http://127.0.0.1:3000). The default interval is 2.
 
 The server creates bootstrap accounts only when the email is new. Use the same private admin account across restarts. Signup always creates a fan role.
 
-### Gemini configuration
+### AI configuration
+
+The Cloudflare deployment uses the Workers AI binding with Llama 3.3 70B by default. This runs within the Workers Free daily allocation and requires no separate API key. A `GEMINI_API_KEY` secret selects Gemini instead. The standalone Node server uses Gemini when configured.
 
 Set `GEMINI_API_KEY` in the ignored `.env` file or your host's environment settings. Set `GEMINI_MODEL` to a model with structured output available to the key. The default is `gemini-3.5-flash-lite`. With a key, the server uses Gemini to select delivery commentary, classify open-ended questions, moderate chat, and rank innings highlights. Monitor the provider quota when leaving the demo running. The commentary worker checks for pending deliveries every six seconds and backs off after rejected calls.
 
-With no key, the simulator delivers template commentary, supported questions use the built-in intents, chat uses the local abuse filter, and innings highlights are disabled. With a key configured, chat rejects model outages with HTTP 503 so unreviewed messages stay out of the room.
+On standalone Node with no key, the simulator delivers template commentary, supported questions use the built-in intents, chat uses the local abuse filter, and innings highlights are disabled. When a model is configured, chat rejects model outages with HTTP 503 so unreviewed messages stay out of the room.
 
 For a Free Tier deployment, set `GEMINI_REUSE_CHOICES=true`. The first few delivery patterns are sent to Gemini and their choices are persisted. Later deliveries use the cached model choice with their own batter, bowler and run facts. Innings highlights reuse the preferred ordering and substitute each innings' figures. Chat moderation and open-ended question classification still use live requests and are subject to your project's quotas. Keep billing disabled on the Gemini project to avoid charges.
 
-[Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output) Ã‚Â· [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
+[Gemini structured outputs](https://ai.google.dev/gemini-api/docs/structured-output) · [Gemini rate limits](https://aistudio.google.com/docs/rate-limits)
 
 ## Feature status
 
@@ -43,11 +45,11 @@ For a Free Tier deployment, set `GEMINI_REUSE_CHOICES=true`. The first few deliv
 | M2 Score and storage | SQLite delivery log and transactional score updates. Legal balls determine overs and run rate. Tests cover no-balls, wides, chase completion, and restart recovery. |
 | M3 WebSockets | Ordered catch-up and fan-out. The local suite checks 50 simultaneous clients and crosses replay page boundaries while balls arrive. |
 | M4 Predictions | One pick per fan and over. Exact picks score 10, adjacent picks score 3. Predictions for overs that never start are void. The leaderboard updates on each completed over. |
-| M5 Chat | WebSocket delivery and a persisted sliding window of 5 attempts per 10 seconds. Local filter and optional Gemini moderation. The provider-backed path is covered with a mock. |
-| M6 Match AI | Draft commentary is available with the ball. Gemini's structured selections update the feed asynchronously. Answers come from recorded balls and server-calculated stats. Provider-backed selection, Q&A and error handling are tested with mocks. A real Gemini key is required to verify provider behavior. |
+| M5 Chat | WebSocket delivery and a persisted sliding window of 5 attempts per 10 seconds. A local abuse filter runs before model moderation. |
+| M6 Match AI | Draft commentary is available with the ball. Structured model selections update the feed asynchronously. On the free deployment, model choices are reused for equivalent delivery patterns. Answers come from recorded balls and server-calculated stats. |
 | M7 Product quality | Responsive UI, score reconnect state, recent deliveries, authentication dialogs, and keyboard-accessible forms. |
 | G1 Redis fan-out | Single Node instance in this build. |
-| G2 Innings summary | Three grounded highlights, ordered by Gemini when configured. Covered with a mock provider. |
+| G2 Innings summary | Three grounded highlights, ordered by the configured model. Covered with a mock provider. |
 | Bonus | Installable PWA caches the last scorecard. Verified with a mobile Chromium context reloaded after its network was disabled. |
 
 ## API contract
@@ -57,15 +59,15 @@ Write requests use JSON. Protected routes require `Authorization: Bearer <token>
 | Method and route | Input and result |
 | --- | --- |
 | `GET /api/health` | `{ "status": "ok" }` |
-| `POST /api/auth/signup` | `{ email, password, name }` Ã¢â€ â€™ `{ token, user }` |
-| `POST /api/auth/login` | `{ email, password }` Ã¢â€ â€™ `{ token, user }` |
+| `POST /api/auth/signup` | `{ email, password, name }` → `{ token, user }` |
+| `POST /api/auth/login` | `{ email, password }` → `{ token, user }` |
 | `GET /api/matches` | `{ matches }`, including the live match `demo` |
 | `GET /api/matches/:id/balls?since=<seq>` | `{ balls }`, sorted by sequence, exclusive of `since` |
 | `WS /ws?matchId=<id>&since=<seq>` | Ordered `{ type: "ball", seq, ... }` messages and separate room events |
 | `POST /api/matches/:id/predictions` | `{ innings, over, bucket }`, where `bucket` is `0-5`, `6-10`, or `11+`. A locked or duplicate pick returns 409. |
 | `GET /api/matches/:id/leaderboard` | `{ leaderboard }`, sorted by points |
-| `POST /api/matches/:id/chat` | `{ text }` Ã¢â€ â€™ `{ message }`. Blocked content returns 422 and excess attempts return 429. |
-| `POST /api/matches/:id/ask` | `{ question }` Ã¢â€ â€™ `{ answer }` |
+| `POST /api/matches/:id/chat` | `{ text }` → `{ message }`. Blocked content returns 422 and excess attempts return 429. |
+| `POST /api/matches/:id/ask` | `{ question }` → `{ answer }` |
 | `POST /api/matches/:id/simulate` | Creates one delivery with an admin token |
 
 The prediction target is exposed as `prediction: { innings, over }` on the match and delivery payloads. It uses a match-wide innings ID and a one-based over. A wide or no-ball can lock voting even though it doesn't advance the legal delivery count.
@@ -83,15 +85,15 @@ node scripts/check-live.mjs http://127.0.0.1:8788
 
 The smoke test measures delivery from the server timestamp to the last of 50 clients. Use a machine with a synchronized clock and pass the public URL to reproduce the submission check. The output shows which network routes the WebSocket clients used. Add a final `4` or `6` to test a single IP family as a diagnostic. The route label includes `singapore` when the connection uses the regional relay. The manual **Live WebSocket check** GitHub Actions workflow runs the same 50-client test from a standard public Linux runner. It accepts `default`, `mixed`, `standard`, or `hibernation` for comparisons.
 
-Deploy to an account that has Workers Free enabled with `npx wrangler deploy`. Open the site or call `/api/health` to start the match alarm. In the Worker dashboard, use **Settings Ã¢â€ â€™ Variables and Secrets Ã¢â€ â€™ Add Ã¢â€ â€™ Secret** for `GEMINI_API_KEY` and optionally the private admin credentials `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Cloudflare uses the quota-saving commentary mode automatically. Keep Gemini billing disabled for the Free Tier.
+Deploy to an account that has Workers Free enabled with `npx wrangler deploy`. Open the site or call `/api/health` to start the match alarm. In the Worker dashboard, use **Settings → Variables and Secrets → Add → Secret** for `GEMINI_API_KEY` and optionally the private admin credentials `ADMIN_EMAIL` and `ADMIN_PASSWORD`. Cloudflare uses the quota-saving commentary mode automatically. Keep Gemini billing disabled for the Free Tier.
 
-[Cloudflare Durable Objects pricing and limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) Ã‚Â· [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
+[Cloudflare Durable Objects pricing and limits](https://developers.cloudflare.com/durable-objects/platform/pricing/) · [Cloudflare Worker secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 
 ### Other Node hosts
 
 Run the included Dockerfile on one always-on service with WebSocket support and persistent storage. The container listens on port 3000 unless the host supplies `PORT`. Mount a persistent volume at `/data` that is writable by the container's `node` user (UID 1000). For Render, the included `render.yaml` uses its Node runtime in Singapore with the 0.5 vCPU, 512 MB plan and a 3 GB persistent disk. The Render service stores its database under `/var/data`. The simulator writes roughly 31,000 deliveries a day at the default interval, so check disk usage during the demo. Configure the secret values in the host dashboard.
 
-[Render WebSockets](https://render.com/docs/websocket) Ã‚Â· [Render persistent disks](https://render.com/docs/disks)
+[Render WebSockets](https://render.com/docs/websocket) · [Render persistent disks](https://render.com/docs/disks)
 
 Verify the public deployment in a fresh browser session. Check that successive balls arrive, then interrupt and reconnect, make a prediction, send a chat message, and ask for the current scorer. Run the local suite before changes to the deployment.
 
@@ -101,7 +103,7 @@ Verify the public deployment in a fresh browser session. Check that successive b
 | --- | --- | --- |
 | OpenAI Codex | Drafted the match server, client, tests, setup and architecture docs from the Round 2 brief. | Compared the endpoint names with the expanded portal brief and ran the local contract and cricket tests. |
 | ImageGen | Generated the stadium image in `public/stadium.webp` using the built-in image generation tool. | Inspected the result and checked that score text is readable over the image. |
-| Gemini | Configurable runtime integration for commentary, question intent, moderation, and highlights. | Tests use injected model responses and check that displayed numbers come from the database. Live provider verification is pending. |
+| Gemini and Workers AI | Runtime providers for commentary, question intent, moderation, and highlights. | Tests use injected model responses and check that displayed numbers come from the database. |
 
 ImageGen prompt used for the stadium
 
